@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getEffectiveServerUser } from '@/lib/server-auth';
+import { requireAuthUser } from '@/lib/server-auth';
 import { roundMoney } from '@/lib/money';
 
 const CreateGoalSchema = z.object({
@@ -15,11 +15,11 @@ const CreateGoalSchema = z.object({
 
 export async function GET() {
   try {
-    const auth = await getEffectiveServerUser();
-    if (!auth) {
+    const auth = await requireAuthUser();
+    if (!auth.success) {
       return NextResponse.json(
-        { success: false, error: 'Database service is not configured' },
-        { status: 503 }
+        { success: false, error: auth.error },
+        { status: auth.status }
       );
     }
 
@@ -57,11 +57,11 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await getEffectiveServerUser();
-    if (!auth) {
+    const auth = await requireAuthUser();
+    if (!auth.success) {
       return NextResponse.json(
-        { success: false, error: 'Database service is not configured' },
-        { status: 503 }
+        { success: false, error: auth.error },
+        { status: auth.status }
       );
     }
 

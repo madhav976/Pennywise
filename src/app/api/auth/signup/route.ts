@@ -33,28 +33,48 @@ export async function POST(req: NextRequest) {
           success: false,
           error: 'Supabase admin client is not configured on the server.',
         },
-        { status: 500 }
+        { status: 503 }
       );
     }
 
-    // 1. Check if a user with this email already exists in public.profiles or auth.users
-    const { data: existingProfile } = await admin
+    // 1. Check if a user with this email already exists in public.profiles
+    const { data: existingProfile, error: profileLookupError } = await admin
       .from('profiles')
       .select('id, email')
       .eq('email', email)
       .maybeSingle();
 
-    if (existingProfile) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: 'An account with this email already exists. Please sign in.',
-        },
-        { status: 409 }
-      );
+    if (profileLookupError) {
+      const errMsg = profileLookupError.message || '';
+      if (errMsg.toLowerCase().includes('fetch failed')) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              'Unable to reach the Supabase database (network fetch failed). Please verify that the Supabase project is active and not paused.',
+          },
+          { status: 503 }
+        );
+      }
     }
 
-    // 2. Create the user in Supabase Auth securely via admin client
+    if (existingProfile) {
+      // Verify whether a matching auth.users record exists
+      const { data: existingAuthUser } = await admin.auth.admin.getUserById(
+        existingProfile.id
+      );
+      if (existingAuthUser?.user) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'An account with this email already exists. Please sign in.',
+          },
+          { status: 409 }
+        );
+      }
+    }
+
+    // 2. Create the user in Supabase Auth via admin client
     const { data: authData, error: authError } = await admin.auth.admin.createUser({
       email,
       password,
@@ -66,10 +86,27 @@ export async function POST(req: NextRequest) {
     });
 
     if (authError || !authData?.user) {
-      // Check for duplicate in auth.users
+      const rawMessage = authError?.message || '';
+      console.error('Supabase auth.admin.createUser failed:', {
+        status: (authError as any)?.status,
+        code: (authError as any)?.code,
+        message: rawMessage,
+      });
+
+      if (rawMessage.toLowerCase().includes('fetch failed')) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              'Unable to connect to Supabase Authentication service (fetch failed). Please ensure your Supabase project is active and not paused.',
+          },
+          { status: 503 }
+        );
+      }
+
       if (
-        authError?.message?.toLowerCase().includes('already registered') ||
-        authError?.message?.toLowerCase().includes('already exists')
+        rawMessage.toLowerCase().includes('already registered') ||
+        rawMessage.toLowerCase().includes('already exists')
       ) {
         return NextResponse.json(
           {
@@ -80,17 +117,16 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Check for trigger failure in Supabase database
       if (
-        authError?.message?.includes('Database error') ||
-        authError?.message?.includes('saving new user') ||
-        authError?.message?.includes('creating new user')
+        rawMessage.includes('Database error') ||
+        rawMessage.includes('saving new user') ||
+        rawMessage.includes('creating new user')
       ) {
         return NextResponse.json(
           {
             success: false,
             error:
-              'Supabase database error: A trigger on auth.users failed. Please execute migration 20261103000003_fix_auth_trigger_and_profiles.sql in the Supabase SQL editor to drop the failing trigger.',
+              'Supabase database error: A trigger on auth.users (such as legacy trg_on_auth_user_created / fn_handle_new_user) failed during user creation. Please execute migration 20261103000003_fix_auth_trigger_and_profiles.sql in the Supabase SQL Editor.',
             triggerError: true,
           },
           { status: 500 }
@@ -100,68 +136,54 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          error: authError?.message || 'Failed to create user in Supabase Authentication.',
+          error: rawMessage || 'Failed to create user in Supabase Authentication.',
         },
         { status: 500 }
       );
     }
 
     const userId = authData.user.id;
-
-    // 3. Persist the user profile into public.profiles
     const now = new Date().toISOString();
-    const { error: profileError } = await admin.from('profiles').upsert(
-      {
-        id: userId,
-        email,
-        full_name: fullName,
-        currency,
-        created_at: now,
-        updated_at: now,
-      },
-      { onConflict: 'id' }
-    );
 
-    if (profileError) {
-      console.error('Error inserting profile after auth user creation:', profileError);
+    // 3. Ensure the corresponding profile row in public.profiles is synced with id = auth.users.id
+    const { data: syncedProfile, error: profileError } = await admin
+      .from('profiles')
+      .upsert(
+        {
+          id: userId,
+          email,
+          full_name: fullName,
+          currency,
+          updated_at: now,
+        },
+        { onConflict: 'id' }
+      )
+      .select('id, email, full_name, currency, created_at')
+      .single();
+
+    if (profileError || !syncedProfile) {
+      console.error('Error syncing profile after auth user creation:', profileError);
       return NextResponse.json(
         {
           success: false,
-          error: 'Account created in Auth, but profile persistence failed: ' + profileError.message,
+          error:
+            'Account created in Auth, but profile provisioning failed: ' +
+            (profileError?.message || 'Unknown error'),
           userId,
         },
         { status: 500 }
       );
     }
 
-    // 4. Seed initial default account
-    const { data: existingAccounts } = await admin
-      .from('accounts')
-      .select('id')
-      .eq('user_id', userId)
-      .limit(1);
-
-    if (!existingAccounts || existingAccounts.length === 0) {
-      await admin.from('accounts').insert({
-        user_id: userId,
-        name: 'Main Account',
-        account_type: 'salary',
-        opening_balance: 0,
-        current_balance: 0,
-        icon: 'Landmark',
-        description: 'Primary financial account',
-      });
-    }
-
     return NextResponse.json(
       {
         success: true,
         user: {
-          id: userId,
-          email,
-          fullName,
-          currency,
-          createdAt: now,
+          id: syncedProfile.id,
+          email: syncedProfile.email || email,
+          fullName: syncedProfile.full_name || fullName,
+          currency: syncedProfile.currency || currency,
+          createdAt: syncedProfile.created_at || now,
         },
         message: 'Account created successfully in Supabase.',
       },
@@ -178,4 +200,3 @@ export async function POST(req: NextRequest) {
     );
   }
 }
-
