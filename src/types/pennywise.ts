@@ -19,13 +19,21 @@ export const INCOME_CATEGORIES = [
   'Salary',
   'Freelance',
   'Investments',
-  'Refund / Cashback',
+  'Refund',
+  'Cash Deposit',
   'Other Income',
 ] as const;
 
 export type IncomeCategoryName = (typeof INCOME_CATEGORIES)[number];
 
-export type TransactionCategoryName = ExpenseCategoryName | IncomeCategoryName;
+export type LegacyIncomeCategoryName =
+  | 'Refund / Cashback'
+  | 'Refund / Cash Deposit';
+
+export type TransactionCategoryName =
+  | ExpenseCategoryName
+  | IncomeCategoryName
+  | LegacyIncomeCategoryName;
 
 export type AccountType =
   | 'salary'

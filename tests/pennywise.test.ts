@@ -19,7 +19,14 @@ import {
   stopMediaStreamTracks,
   supportsCameraTorch,
 } from '@/lib/camera-utils';
-import { Account, GoalContribution, SavingsGoal, Transaction } from '@/types/pennywise';
+import {
+  Account,
+  GoalContribution,
+  INCOME_CATEGORIES,
+  SavingsGoal,
+  Transaction,
+} from '@/types/pennywise';
+import { getCategoryMeta } from '@/lib/categories';
 
 describe('Pennywise Financial Engine & AI Receipt Categorization', () => {
   it('enforces Opening Balance + Income - Expenses - Goal Contributions = Current Balance without double-counting expenses', () => {
@@ -274,6 +281,78 @@ describe('Pennywise Financial Engine & AI Receipt Categorization', () => {
     const unsupportedErr = classifyCameraError({ name: 'UnsupportedContextError' });
     expect(unsupportedErr.category).toBe('unsupported_context');
     expect(unsupportedErr.message).toContain('HTTPS or localhost');
+  });
+
+  it('defines the 6 distinct income categories (including separate Refund and Cash Deposit) with backward compatibility and accurate balance accounting', () => {
+    expect(INCOME_CATEGORIES).toEqual([
+      'Salary',
+      'Freelance',
+      'Investments',
+      'Refund',
+      'Cash Deposit',
+      'Other Income',
+    ]);
+
+    for (const cat of INCOME_CATEGORIES) {
+      const meta = getCategoryMeta(cat);
+      expect(meta.type).toBe('income');
+      expect(meta.name).toBe(cat);
+      expect(meta.icon.length).toBeGreaterThan(0);
+    }
+
+    // Distinct icons for Refund vs Cash Deposit
+    expect(getCategoryMeta('Refund').icon).toBe('RotateCcw');
+    expect(getCategoryMeta('Cash Deposit').icon).toBe('Banknote');
+
+    // Backward compatibility with legacy combined categories
+    expect(getCategoryMeta('Refund / Cashback').type).toBe('income');
+    expect(getCategoryMeta('Refund / Cash Deposit').type).toBe('income');
+
+    // Verify account balance & monthly analytics across all 6 income categories
+    const accounts: Account[] = [
+      {
+        id: 'acc-main',
+        userId: 'usr-1',
+        name: 'Salary Account',
+        accountType: 'salary',
+        openingBalance: 10000,
+        currentBalance: 10000,
+        icon: 'Landmark',
+        createdAt: '2026-11-01T00:00:00Z',
+        updatedAt: '2026-11-01T00:00:00Z',
+      },
+    ];
+
+    const incomeAmounts: Record<(typeof INCOME_CATEGORIES)[number], number> = {
+      Salary: 50000,
+      Freelance: 12000,
+      Investments: 3500,
+      Refund: 1250,
+      'Cash Deposit': 5000,
+      'Other Income': 750,
+    };
+
+    const txs: Transaction[] = INCOME_CATEGORIES.map((category, idx) => ({
+      id: `tx-inc-${idx + 1}`,
+      userId: 'usr-1',
+      accountId: 'acc-main',
+      title: `${category} Entry`,
+      amount: incomeAmounts[category],
+      transactionType: 'income',
+      category,
+      transactionDate: '2026-11-12',
+      createdAt: '2026-11-12T00:00:00Z',
+      updatedAt: '2026-11-12T00:00:00Z',
+    }));
+
+    const expectedTotalIncome = 50000 + 12000 + 3500 + 1250 + 5000 + 750; // 72,500
+    const synced = synchronizeBalances(accounts, txs, [], []);
+    expect(synced.accounts[0].currentBalance).toBe(10000 + expectedTotalIncome);
+
+    const analytics = computeMonthlyAnalytics('2026-11', synced.accounts, txs, []);
+    expect(analytics.totalIncome).toBe(expectedTotalIncome);
+    expect(analytics.totalExpenses).toBe(0);
+    expect(analytics.totalAvailableBalance).toBe(82500);
   });
 });
 

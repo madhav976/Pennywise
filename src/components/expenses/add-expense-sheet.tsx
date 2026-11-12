@@ -29,7 +29,9 @@ import { formatCurrency, roundMoney } from '@/lib/money';
 import { MobileBottomSheet, PwIcon, PwSpinner } from '@/components/ui/pw-icon';
 import {
   AlertCircle,
+  ArrowDownLeft,
   ArrowLeft,
+  ArrowUpRight,
   Camera,
   Check,
   Eye,
@@ -51,6 +53,7 @@ export function AddExpenseSheet() {
     accounts,
     isAddExpenseSheetOpen,
     activeAddMode,
+    initialTransactionType,
     openAddFlow,
     closeAddFlow,
     addTransaction,
@@ -287,7 +290,17 @@ export function AddExpenseSheet() {
     processUploadedFile(fileToScan);
   }
 
-  function resetFormState() {
+  // Sync transaction type & default category when entering manual mode
+  useEffect(() => {
+    if (isAddExpenseSheetOpen && activeAddMode === 'manual' && !extraction) {
+      setTxType(initialTransactionType);
+      setCategory(
+        initialTransactionType === 'income' ? 'Salary' : 'Food & Dining'
+      );
+    }
+  }, [isAddExpenseSheetOpen, activeAddMode, initialTransactionType, extraction]);
+
+  function resetFormState(nextType: TransactionType = 'expense') {
     stopCamera();
     setIsCameraViewOpen(true);
     setCameraError(null);
@@ -298,12 +311,12 @@ export function AddExpenseSheet() {
     setCapturedFile(null);
     setCapturedPreviewUrl(null);
     setExtraction(null);
-    setTxType('expense');
+    setTxType(nextType);
     setTitle('');
     setAmount('');
     setTaxAmount('');
     setTxDate(new Date().toISOString().slice(0, 10));
-    setCategory('Food & Dining');
+    setCategory(nextType === 'income' ? 'Salary' : 'Food & Dining');
     setCategoryReasoning('');
     setSelectedAccountId(accounts[0]?.id || '');
     setPaymentMethod('UPI');
@@ -522,7 +535,11 @@ export function AddExpenseSheet() {
     }
 
     if (!title.trim()) {
-      setFormError('Please enter a merchant or expense title.');
+      setFormError(
+        txType === 'income'
+          ? 'Please enter an income title or source.'
+          : 'Please enter a merchant or expense title.'
+      );
       return;
     }
 
@@ -571,7 +588,7 @@ export function AddExpenseSheet() {
   // Determine modal title
   const sheetTitle =
     activeAddMode === 'chooser'
-      ? 'Add Expense'
+      ? 'What would you like to record?'
       : activeAddMode === 'scan' && !extraction
       ? 'AI Receipt Scanner'
       : extraction
@@ -580,7 +597,7 @@ export function AddExpenseSheet() {
 
   const sheetSubtitle =
     activeAddMode === 'chooser'
-      ? 'Scan a physical receipt or log a transaction manually'
+      ? 'Choose a transaction type to log to your selected account'
       : activeAddMode === 'scan' && !extraction
       ? 'Upload or capture a receipt for instant AI extraction'
       : extraction
@@ -598,55 +615,100 @@ export function AddExpenseSheet() {
       subtitle={sheetSubtitle}
       maxHeight={activeAddMode === 'scan' ? 'max-h-[92dvh]' : 'max-h-[88dvh]'}
     >
-      {/* STEP 1: ACTION CHOOSER */}
+      {/* STEP 1: ACTION CHOOSER ("What would you like to record?") */}
       {activeAddMode === 'chooser' && (
         <div className="space-y-3 animate-viewEnter">
+          {/* Option 1: Expense */}
           <button
             type="button"
+            data-testid="chooser-option-expense"
             onClick={() => {
-              resetFormState();
-              openAddFlow('scan');
+              resetFormState('expense');
+              openAddFlow('manual', 'expense');
             }}
-            className="w-full p-4 rounded-[24px] bg-[#DFFF52] border border-[#CBEB3B] text-left flex items-center justify-between group active:scale-[0.99] transition-all"
+            className="w-full p-4 rounded-[24px] bg-[#191B19] border border-[#191B19] text-left flex items-center justify-between gap-3 shadow-pw-card active:scale-[0.99] transition-all"
           >
-            <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-2xl bg-[#191B19] text-[#DFFF52] flex items-center justify-center shrink-0">
-                <Camera className="w-5 h-5" />
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-2xl bg-[#DFFF52] text-[#191B19] flex items-center justify-center shrink-0">
+                <ArrowUpRight className="w-5 h-5" strokeWidth={2.25} />
               </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-semibold text-[#191B19]">
-                    Scan Receipt
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-white">
+                    Expense
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-[#191B19] text-[#DFFF52] text-[10px] font-semibold">
-                    AI OCR
+                  <span className="px-2 py-0.5 rounded-full bg-white/15 text-[#DFFF52] text-[10px] font-semibold">
+                    Outflow
                   </span>
                 </div>
-                <p className="text-xs text-[#191B19]/75 mt-0.5">
-                  Capture or upload a receipt to extract items & auto-categorize
+                <p className="text-xs text-white/75 mt-0.5">
+                  Record money spent
                 </p>
               </div>
             </div>
+            <span className="w-8 h-8 rounded-full bg-white/10 text-[#DFFF52] flex items-center justify-center shrink-0">
+              <ArrowUpRight className="w-4 h-4" />
+            </span>
           </button>
 
+          {/* Option 2: Income */}
           <button
             type="button"
+            data-testid="chooser-option-income"
             onClick={() => {
-              resetFormState();
-              openAddFlow('manual');
+              resetFormState('income');
+              openAddFlow('manual', 'income');
             }}
-            className="w-full p-4 rounded-[24px] bg-white border border-[#E7EBE5] shadow-pw-card text-left flex items-center justify-between active:scale-[0.99] transition-all"
+            className="w-full p-4 rounded-[24px] bg-white border border-[#E7EBE5] shadow-pw-card text-left flex items-center justify-between gap-3 active:scale-[0.99] transition-all"
           >
-            <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-2xl bg-[#EBF0E9] text-[#191B19] flex items-center justify-center shrink-0">
-                <PenLine className="w-5 h-5" />
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-2xl bg-[#DFFF52] border border-[#CBEB3B] text-[#191B19] flex items-center justify-center shrink-0">
+                <ArrowDownLeft className="w-5 h-5" strokeWidth={2.25} />
               </div>
-              <div>
-                <span className="text-sm font-semibold text-[#191B19] block">
-                  Add Manually
-                </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-[#191B19]">
+                    Income
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#E8F5E9] text-[#2E7D32] text-[10px] font-semibold">
+                    + Inflow
+                  </span>
+                </div>
                 <p className="text-xs text-[#777F77] mt-0.5">
-                  Enter an expense or income with custom category & notes
+                  Record money received
+                </p>
+              </div>
+            </div>
+            <span className="w-8 h-8 rounded-full bg-[#EBF0E9] text-[#191B19] flex items-center justify-center shrink-0">
+              <ArrowDownLeft className="w-4 h-4" />
+            </span>
+          </button>
+
+          {/* Secondary Quick Action: Scan Receipt with AI OCR */}
+          <button
+            type="button"
+            data-testid="chooser-option-scan"
+            onClick={() => {
+              resetFormState('expense');
+              openAddFlow('scan', 'expense');
+            }}
+            className="w-full px-4 py-3 rounded-[22px] bg-[#EBF0E9] border border-[#E7EBE5] text-left flex items-center justify-between gap-3 active:scale-[0.99] transition-all"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-white border border-[#E7EBE5] text-[#191B19] flex items-center justify-center shrink-0">
+                <Camera className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-semibold text-[#191B19]">
+                    Scan Receipt
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#191B19] text-[#DFFF52] text-[9px] font-semibold">
+                    AI OCR
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#777F77] truncate">
+                  Auto-extract merchant, total &amp; items from photo
                 </p>
               </div>
             </div>
@@ -1423,7 +1485,7 @@ export function AddExpenseSheet() {
 
               <div>
                 <label className="block text-[11px] font-medium text-[#777F77] mb-1">
-                  Purchase Date *
+                  {txType === 'income' ? 'Transaction Date' : 'Purchase Date'} *
                 </label>
                 <input
                   type="date"
@@ -1572,7 +1634,12 @@ export function AddExpenseSheet() {
           <div className="bg-white rounded-[24px] p-4 border border-[#E7EBE5] space-y-2.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-[#191B19]">
-                {extraction ? 'Suggested Category' : 'Category'} *
+                {extraction
+                  ? 'Suggested Category'
+                  : txType === 'income'
+                  ? 'Income Category'
+                  : 'Category'}{' '}
+                *
               </label>
               {extraction && (
                 <button
@@ -1604,15 +1671,15 @@ export function AddExpenseSheet() {
                     <div className="flex items-center justify-between">
                       <PwIcon
                         name={meta.icon}
-                        className={`w-4 h-4 ${
+                        className={`w-4 h-4 shrink-0 ${
                           isSelected ? 'text-[#DFFF52]' : 'text-[#191B19]'
                         }`}
                       />
                       {isSelected && (
-                        <span className="w-2 h-2 rounded-full bg-[#DFFF52]" />
+                        <span className="w-2 h-2 rounded-full bg-[#DFFF52] shrink-0" />
                       )}
                     </div>
-                    <span className="text-[11px] font-semibold leading-tight truncate">
+                    <span className="text-[11px] font-semibold leading-tight break-words">
                       {cat}
                     </span>
                   </button>
@@ -1635,7 +1702,7 @@ export function AddExpenseSheet() {
             />
           </div>
 
-          {/* Prominent Action Button: Confirm & Save Expense */}
+          {/* Prominent Action Button: Confirm & Save Expense / Save Income */}
           <button
             type="submit"
             disabled={isSaving || accounts.length === 0}
@@ -1648,7 +1715,9 @@ export function AddExpenseSheet() {
             )}
             <span>
               {isSaving
-                ? 'Saving Expense...'
+                ? txType === 'income'
+                  ? 'Saving Income...'
+                  : 'Saving Expense...'
                 : extraction
                 ? 'Confirm & Save Expense'
                 : txType === 'expense'

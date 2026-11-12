@@ -2,7 +2,11 @@
 
 import React, { useMemo, useState } from 'react';
 import { usePennywise } from '@/context/pennywise-context';
-import { EXPENSE_CATEGORIES, Transaction } from '@/types/pennywise';
+import {
+  EXPENSE_CATEGORIES,
+  INCOME_CATEGORIES,
+  Transaction,
+} from '@/types/pennywise';
 import { getCategoryMeta } from '@/lib/categories';
 import { formatCurrency, formatMonthLabel } from '@/lib/money';
 import {
@@ -72,11 +76,14 @@ export function TransactionsScreen() {
       ) {
         return false;
       }
-      if (
-        transactionFilters.category !== 'all' &&
-        tx.category !== transactionFilters.category
-      ) {
-        return false;
+      if (transactionFilters.category !== 'all') {
+        const isLegacyRefundMatch =
+          transactionFilters.category === 'Refund' &&
+          (tx.category === 'Refund / Cashback' ||
+            tx.category === 'Refund / Cash Deposit');
+        if (tx.category !== transactionFilters.category && !isLegacyRefundMatch) {
+          return false;
+        }
       }
       if (
         transactionFilters.accountId !== 'all' &&
@@ -322,11 +329,20 @@ export function TransactionsScreen() {
                 className="px-2.5 py-2 rounded-xl bg-[#F5F7F3] border border-[#E7EBE5] text-[11px] font-semibold text-[#191B19] truncate"
               >
                 <option value="all">All Categories</option>
-                {EXPENSE_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
+                <optgroup label="Expense Categories">
+                  {EXPENSE_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Income Categories">
+                  {INCOME_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
 
               <select

@@ -81,7 +81,11 @@ interface PennywiseContextValue {
   isAddExpenseSheetOpen: boolean;
   setIsAddExpenseSheetOpen: (open: boolean) => void;
   activeAddMode: 'chooser' | 'scan' | 'manual' | null;
-  openAddFlow: (mode?: 'chooser' | 'scan' | 'manual') => void;
+  initialTransactionType: TransactionType;
+  openAddFlow: (
+    mode?: 'chooser' | 'scan' | 'manual',
+    initialType?: TransactionType
+  ) => void;
   closeAddFlow: () => void;
 
   // Filter presets when navigating from Accounts or Categories
@@ -265,6 +269,8 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   const [activeAddMode, setActiveAddMode] = useState<'chooser' | 'scan' | 'manual' | null>(
     null
   );
+  const [initialTransactionType, setInitialTransactionType] =
+    useState<TransactionType>('expense');
 
   const [transactionFilters, setTransactionFilters] = useState({
     month: 'all',
@@ -360,13 +366,22 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openAddFlow = useCallback(
-    (mode: 'chooser' | 'scan' | 'manual' = 'chooser') => {
+    (
+      mode: 'chooser' | 'scan' | 'manual' = 'chooser',
+      initialType: TransactionType = 'expense'
+    ) => {
+      setInitialTransactionType(initialType);
       setActiveAddMode(mode);
       setIsAddExpenseSheetOpen(true);
       if (typeof window !== 'undefined') {
         try {
           window.history.pushState(
-            { pwTab: activeTab, pwAddSheet: true, pwAddMode: mode },
+            {
+              pwTab: activeTab,
+              pwAddSheet: true,
+              pwAddMode: mode,
+              pwTxType: initialType,
+            },
             '',
             `#${activeTab}`
           );
@@ -381,6 +396,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   const closeAddFlow = useCallback(() => {
     setIsAddExpenseSheetOpen(false);
     setActiveAddMode(null);
+    setInitialTransactionType('expense');
     if (typeof window !== 'undefined') {
       try {
         window.history.replaceState(
@@ -1800,6 +1816,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       isAddExpenseSheetOpen,
       setIsAddExpenseSheetOpen,
       activeAddMode,
+      initialTransactionType,
       openAddFlow,
       closeAddFlow,
       transactionFilters,
@@ -1841,6 +1858,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       showToast,
       isAddExpenseSheetOpen,
       activeAddMode,
+      initialTransactionType,
       openAddFlow,
       closeAddFlow,
       transactionFilters,
