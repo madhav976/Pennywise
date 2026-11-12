@@ -34,6 +34,7 @@ import {
   ArrowUpRight,
   Camera,
   Check,
+  ChevronRight,
   Eye,
   EyeOff,
   Flashlight,
@@ -684,7 +685,7 @@ export function AddExpenseSheet() {
             </span>
           </button>
 
-          {/* Secondary Quick Action: Scan Receipt with AI OCR */}
+          {/* Option 3: Scan Receipt with AI OCR */}
           <button
             type="button"
             data-testid="chooser-option-scan"
@@ -692,26 +693,29 @@ export function AddExpenseSheet() {
               resetFormState('expense');
               openAddFlow('scan', 'expense');
             }}
-            className="w-full px-4 py-3 rounded-[22px] bg-[#EBF0E9] border border-[#E7EBE5] text-left flex items-center justify-between gap-3 active:scale-[0.99] transition-all"
+            className="w-full p-4 rounded-[24px] bg-[#EBF0E9] border border-[#DFE5DC] hover:border-[#191B19]/30 shadow-pw-card text-left flex items-center justify-between gap-3 cursor-pointer group active:scale-[0.99] transition-all"
           >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-white border border-[#E7EBE5] text-[#191B19] flex items-center justify-center shrink-0">
-                <Camera className="w-4 h-4" />
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-2xl bg-[#191B19] text-[#DFFF52] flex items-center justify-center shrink-0">
+                <Camera className="w-5 h-5" strokeWidth={2} />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-semibold text-[#191B19]">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-[#191B19]">
                     Scan Receipt
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-[#191B19] text-[#DFFF52] text-[9px] font-semibold">
+                  <span className="px-2 py-0.5 rounded-full bg-[#191B19] text-[#DFFF52] text-[10px] font-semibold">
                     AI OCR
                   </span>
                 </div>
-                <p className="text-[11px] text-[#777F77] truncate">
-                  Auto-extract merchant, total &amp; items from photo
+                <p className="text-xs text-[#777F77] mt-0.5 leading-snug">
+                  Capture or upload a receipt to record an expense.
                 </p>
               </div>
             </div>
+            <span className="w-8 h-8 rounded-full bg-white border border-[#E7EBE5] text-[#191B19] group-hover:bg-[#DFFF52] group-hover:border-[#CBEB3B] flex items-center justify-center shrink-0 transition-colors">
+              <ChevronRight className="w-4 h-4" />
+            </span>
           </button>
         </div>
       )}
