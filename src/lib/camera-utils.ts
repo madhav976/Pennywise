@@ -20,8 +20,16 @@ export interface CameraErrorInfo {
 }
 
 /**
+ * Portrait 3:4 aspect ratio (width / height = 0.75) optimized for vertical
+ * physical shopping, restaurant, grocery, and retail receipts.
+ */
+export const PORTRAIT_RECEIPT_ASPECT_RATIO = 3 / 4;
+
+/**
  * Builds MediaStreamConstraints preferring the rear-facing ('environment') camera
- * on mobile devices while allowing fallback on devices with a single camera.
+ * on mobile devices with a 3:4 portrait aspect ratio ideal for vertical receipts,
+ * while using soft 'ideal' constraints so single-camera or desktop devices still
+ * initialize cleanly without OverconstrainedError or forced rotation.
  */
 export function buildCameraConstraints(
   facingMode: CameraFacingMode = 'environment'
@@ -30,8 +38,9 @@ export function buildCameraConstraints(
     audio: false,
     video: {
       facingMode: { ideal: facingMode },
-      width: { ideal: 1920 },
-      height: { ideal: 1080 },
+      aspectRatio: { ideal: PORTRAIT_RECEIPT_ASPECT_RATIO },
+      width: { ideal: 1440 },
+      height: { ideal: 1920 },
     },
   };
 }

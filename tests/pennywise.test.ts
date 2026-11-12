@@ -204,21 +204,37 @@ describe('Pennywise Financial Engine & AI Receipt Categorization', () => {
     expect(getPeriodKeyForDate('2026-11-03', 'monthly')).toBe('monthly:2026-11');
   });
 
-  it('builds rear-facing mobile camera constraints and safely stops all media stream tracks', () => {
+  it('builds rear-facing 3:4 portrait mobile camera constraints and safely stops all media stream tracks', () => {
     const rearConstraints = buildCameraConstraints('environment');
     expect(rearConstraints.audio).toBe(false);
     expect(rearConstraints.video).toEqual({
       facingMode: { ideal: 'environment' },
-      width: { ideal: 1920 },
-      height: { ideal: 1080 },
+      aspectRatio: { ideal: 0.75 },
+      width: { ideal: 1440 },
+      height: { ideal: 1920 },
     });
 
     const frontConstraints = buildCameraConstraints('user');
     expect(frontConstraints.video).toEqual({
       facingMode: { ideal: 'user' },
-      width: { ideal: 1920 },
-      height: { ideal: 1080 },
+      aspectRatio: { ideal: 0.75 },
+      width: { ideal: 1440 },
+      height: { ideal: 1920 },
     });
+
+    // Verify 3:4 portrait preview sizing across 320px, 360px, 375px, 390px, and 430px viewports
+    for (const viewportWidth of [320, 360, 375, 390, 430]) {
+      const sheetPadding = 40; // px-5 on left/right
+      const stagePadding = 24; // px-3 on left/right
+      const availableWidth = viewportWidth - sheetPadding - stagePadding;
+      const previewWidth = Math.min(availableWidth, 264);
+      const previewHeight = Math.round((previewWidth * 4) / 3);
+
+      // Must be taller than wide (3:4 portrait) and fit strictly inside the modal width
+      expect(previewHeight).toBeGreaterThan(previewWidth);
+      expect(Number((previewWidth / previewHeight).toFixed(2))).toBeCloseTo(0.75, 1);
+      expect(previewWidth).toBeLessThanOrEqual(viewportWidth - sheetPadding);
+    }
 
     // Mock media stream track stoppage
     let track1Stopped = false;

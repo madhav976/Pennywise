@@ -185,5 +185,60 @@ Grand Total: 2500.00`;
     expect(extraction.needsReview).toBe(true);
     expect(extraction.confidence?.totalAmount).toBeLessThan(0.5);
   });
+
+  it('extracts short thermal receipts, long supermarket receipts, and narrow retail receipts accurately', () => {
+    // 1. Short thermal parking/fuel receipt
+    const shortThermalReceipt = `INDIAN OIL PETROL PUMP
+DATE: 10/11/2026 09:15
+NOZZLE #3 PETROL
+10.50L x 102.00 = 1071.00
+TOTAL AMOUNT: ₹ 1,071.00
+PAID BY UPI`;
+    const shortExtracted = parseRawReceiptText(shortThermalReceipt, 'hash-short-1');
+    expect(shortExtracted.isValidReceipt).toBe(true);
+    expect(shortExtracted.totalAmount).toBe(1071.0);
+    expect(shortExtracted.paymentMethod).toBe('UPI');
+
+    // 2. Long supermarket receipt with 10+ vertical items
+    const longSupermarketReceipt = `DMART AVENUE SUPERMARTS LTD
+INVOICE #DM-77812  DATE: 11/11/2026 19:30
+--------------------------------
+BASMATI RICE 5KG        1 x 495.00   495.00
+TOOR DAL 1KG            2 x 165.00   330.00
+AMUL BUTTER 500G        1 x 275.00   275.00
+BRITANNIA BREAD         2 x 45.00     90.00
+FARM FRESH EGGS 12PK    1 x 96.00     96.00
+SURF EXCEL MATIC 2L     1 x 410.00   410.00
+COLGATE TOTAL 150G      2 x 115.00   230.00
+NESCAFE CLASSIC 100G    1 x 345.00   345.00
+ALMONDS CALIFORNIA 500G 1 x 480.00   480.00
+OLIVE OIL 1L            1 x 850.00   850.00
+--------------------------------
+Sub Total                           3601.00
+Member Savings Discount              210.00
+CGST 2.5%                             84.78
+SGST 2.5%                             84.78
+Round Off                             -0.56
+NET PAYABLE                       ₹ 3,560.00
+PAID VIA CARD`;
+    const longExtracted = parseRawReceiptText(longSupermarketReceipt, 'hash-long-1');
+    expect(longExtracted.isValidReceipt).toBe(true);
+    expect(longExtracted.totalAmount).toBe(3560.0);
+    expect(longExtracted.items.length).toBeGreaterThanOrEqual(8);
+    expect(longExtracted.suggestedCategory).toBe('Groceries');
+
+    // 3. Narrow retail receipt
+    const narrowRetailReceipt = `ZUDIO RETAIL
+12/11/2026
+COTTON TEE   1 x 399.00  399.00
+DENIM JEANS  1 x 999.00  999.00
+Sub Total               1398.00
+GST Included               0.00
+Grand Total           ₹ 1,398.00`;
+    const narrowExtracted = parseRawReceiptText(narrowRetailReceipt, 'hash-narrow-1');
+    expect(narrowExtracted.isValidReceipt).toBe(true);
+    expect(narrowExtracted.totalAmount).toBe(1398.0);
+    expect(narrowExtracted.items.length).toBe(2);
+  });
 });
 

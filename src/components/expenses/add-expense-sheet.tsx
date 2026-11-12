@@ -65,6 +65,8 @@ export function AddExpenseSheet() {
   const [scanStageText, setScanStageText] = useState('');
   const [scanError, setScanError] = useState<string | null>(null);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  const [capturedFile, setCapturedFile] = useState<File | null>(null);
+  const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string | null>(null);
   const [extraction, setExtraction] = useState<ScannedReceiptExtraction | null>(null);
 
   // Live Device Camera states (MediaDevices.getUserMedia)
@@ -193,6 +195,7 @@ export function AddExpenseSheet() {
       activeAddMode === 'scan' &&
       !extraction &&
       !isScanning &&
+      !capturedFile &&
       isCameraViewOpen;
 
     if (shouldActivateCamera) {
@@ -209,6 +212,7 @@ export function AddExpenseSheet() {
     activeAddMode,
     extraction,
     isScanning,
+    capturedFile,
     isCameraViewOpen,
     cameraFacingMode,
     startCameraStream,
@@ -234,8 +238,9 @@ export function AddExpenseSheet() {
     const videoEl = videoRef.current;
     if (!videoEl || !isCameraReady) return;
 
-    const width = videoEl.videoWidth || 1280;
-    const height = videoEl.videoHeight || 720;
+    // Capture full native video resolution without cropping to the visual guide overlay
+    const width = videoEl.videoWidth || 1200;
+    const height = videoEl.videoHeight || 1600;
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
@@ -253,16 +258,33 @@ export function AddExpenseSheet() {
           setScanError('Could not capture photo from camera. Please try again.');
           return;
         }
-        const capturedFile = new File(
+        const file = new File(
           [blob],
           `pennywise-receipt-${Date.now()}.jpg`,
           { type: 'image/jpeg' }
         );
-        processUploadedFile(capturedFile);
+        const objectUrl = URL.createObjectURL(file);
+        setCapturedFile(file);
+        setCapturedPreviewUrl(objectUrl);
+        setPreviewImageUrl(objectUrl);
       },
       'image/jpeg',
       0.92
     );
+  }
+
+  function handleRetakeCameraPhoto() {
+    setCapturedFile(null);
+    setCapturedPreviewUrl(null);
+    setScanError(null);
+  }
+
+  function handleConfirmCapturedPhoto() {
+    if (!capturedFile) return;
+    const fileToScan = capturedFile;
+    setCapturedFile(null);
+    setCapturedPreviewUrl(null);
+    processUploadedFile(fileToScan);
   }
 
   function resetFormState() {
@@ -273,6 +295,8 @@ export function AddExpenseSheet() {
     setScanStageText('');
     setScanError(null);
     setPreviewImageUrl(null);
+    setCapturedFile(null);
+    setCapturedPreviewUrl(null);
     setExtraction(null);
     setTxType('expense');
     setTitle('');
@@ -572,6 +596,7 @@ export function AddExpenseSheet() {
       onClose={handleClose}
       title={sheetTitle}
       subtitle={sheetSubtitle}
+      maxHeight={activeAddMode === 'scan' ? 'max-h-[92dvh]' : 'max-h-[88dvh]'}
     >
       {/* STEP 1: ACTION CHOOSER */}
       {activeAddMode === 'chooser' && (
@@ -673,16 +698,19 @@ export function AddExpenseSheet() {
 
           {isScanning ? (
             <div
-              className="py-8 px-5 rounded-[28px] bg-white border border-[#E7EBE5] shadow-pw-card text-center space-y-4 animate-viewEnter"
+              className="py-7 px-5 rounded-[28px] bg-white border border-[#E7EBE5] shadow-pw-card text-center space-y-4 animate-viewEnter"
               aria-live="polite"
               aria-busy="true"
             >
               {previewImageUrl && (
-                <div className="w-28 h-36 mx-auto rounded-2xl overflow-hidden border border-[#E7EBE5] relative shadow-sm">
+                <div
+                  style={{ aspectRatio: '3 / 4' }}
+                  className="w-36 aspect-[3/4] mx-auto rounded-2xl overflow-hidden border border-[#E7EBE5] bg-[#191B19] relative shadow-sm"
+                >
                   <img
                     src={previewImageUrl}
                     alt="Receipt preview"
-                    className="w-full h-full object-cover opacity-85"
+                    className="w-full h-full object-contain opacity-90"
                   />
                   <div className="absolute inset-x-2 h-0.5 bg-[#DFFF52] shadow-[0_0_8px_#DFFF52] animate-cameraScanSweep" />
                 </div>
@@ -707,42 +735,50 @@ export function AddExpenseSheet() {
             </div>
           ) : (
             <>
-              {/* Live Camera Viewfinder Card (Pennywise Light-Themed Visual Identity) */}
+              {/* Live Camera Viewfinder Card (Portrait 3:4 Receipt Scanner) */}
               {isCameraViewOpen && (
                 <div className="rounded-[28px] bg-white border border-[#E7EBE5] shadow-pw-card overflow-hidden animate-viewEnter">
                   {/* Camera Header Bar */}
-                  <div className="px-4 py-3 bg-[#F5F7F3] border-b border-[#E7EBE5] flex items-center justify-between">
+                  <div className="px-3.5 sm:px-4 py-2.5 bg-[#F5F7F3] border-b border-[#E7EBE5] flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => {
                         stopCamera();
+                        setCapturedFile(null);
+                        setCapturedPreviewUrl(null);
                         openAddFlow('chooser');
                       }}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#E7EBE5] text-xs font-semibold text-[#191B19] active:scale-95 transition-transform"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-[#E7EBE5] text-xs font-semibold text-[#191B19] active:scale-95 transition-transform shrink-0"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
                       <span>Back</span>
                     </button>
 
-                    <span className="text-xs font-semibold text-[#191B19] flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-[#191B19] flex items-center gap-1.5 truncate">
                       <span
-                        className={`w-2 h-2 rounded-full ${
-                          isCameraReady
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          capturedPreviewUrl
+                            ? 'bg-[#DFFF52] ring-2 ring-[#191B19]'
+                            : isCameraReady
                             ? 'bg-[#2E7D32]'
                             : isCameraInitializing
                             ? 'bg-[#D97706] animate-pulse'
                             : 'bg-[#777F77]'
                         }`}
                       />
-                      {isCameraInitializing
-                        ? 'Initializing camera...'
-                        : isCameraReady
-                        ? 'Live Receipt Scanner'
-                        : 'Camera Permission'}
+                      <span className="truncate">
+                        {capturedPreviewUrl
+                          ? 'Captured Receipt Preview'
+                          : isCameraInitializing
+                          ? 'Initializing camera...'
+                          : isCameraReady
+                          ? 'Live Receipt Scanner'
+                          : 'Camera Permission'}
+                      </span>
                     </span>
 
-                    <div className="flex items-center gap-1.5">
-                      {hasTorchSupport && isCameraReady && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {hasTorchSupport && isCameraReady && !capturedPreviewUrl && (
                         <button
                           type="button"
                           onClick={handleToggleTorch}
@@ -756,7 +792,7 @@ export function AddExpenseSheet() {
                           <Flashlight className="w-3.5 h-3.5" />
                         </button>
                       )}
-                      {canSwitchCamera && isCameraReady && (
+                      {canSwitchCamera && isCameraReady && !capturedPreviewUrl ? (
                         <button
                           type="button"
                           onClick={handleSwitchCamera}
@@ -765,12 +801,16 @@ export function AddExpenseSheet() {
                         >
                           <SwitchCamera className="w-3.5 h-3.5" />
                         </button>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-white border border-[#E7EBE5] text-[10px] font-semibold text-[#777F77]">
+                          3:4
+                        </span>
                       )}
                     </div>
                   </div>
 
                   {/* Camera Viewport or Permission Error State */}
-                  {cameraError ? (
+                  {cameraError && !capturedPreviewUrl ? (
                     <div className="p-5 space-y-3.5 text-center bg-white animate-fadeIn">
                       <div className="w-12 h-12 rounded-2xl bg-[#EBF0E9] text-[#191B19] mx-auto flex items-center justify-center">
                         <Camera className="w-5 h-5" />
@@ -813,92 +853,183 @@ export function AddExpenseSheet() {
                       </div>
                     </div>
                   ) : (
-                    <div className="relative w-full h-64 bg-[#191B19] overflow-hidden flex items-center justify-center">
-                      {/* Live HTML5 Video Element */}
-                      <video
-                        ref={videoRef}
-                        autoPlay
-                        muted
-                        playsInline
-                        onLoadedMetadata={() => {
-                          setIsCameraReady(true);
-                          setIsCameraInitializing(false);
-                        }}
-                        className={`w-full h-full object-cover transition-opacity duration-200 ${
-                          isCameraReady ? 'opacity-100' : 'opacity-0'
-                        }`}
-                      />
+                    /* Portrait 3:4 Camera Stage */
+                    <div className="px-3 sm:px-4 py-3 bg-[#F5F7F3]/60 flex flex-col items-center justify-center">
+                      <div
+                        data-testid="receipt-camera-viewport"
+                        style={{ aspectRatio: '3 / 4' }}
+                        className="relative w-full max-w-[264px] sm:max-w-[288px] aspect-[3/4] mx-auto rounded-[24px] bg-[#191B19] overflow-hidden flex items-center justify-center shadow-pw-card border border-[#DFE5DC]"
+                      >
+                        {capturedPreviewUrl ? (
+                          /* Captured Receipt Image Preview (Uncropped Full Frame) */
+                          <>
+                            <img
+                              src={capturedPreviewUrl}
+                              alt="Captured receipt preview"
+                              className="w-full h-full object-contain bg-[#191B19] animate-fadeIn"
+                            />
+                            <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-3">
+                              <div className="flex justify-center">
+                                <span className="px-2.5 py-0.5 rounded-full bg-[#DFFF52] text-[#191B19] text-[10px] font-bold tracking-tight shadow-xs">
+                                  Receipt Captured
+                                </span>
+                              </div>
+                              <div className="relative flex-1 my-2 mx-1 rounded-[18px]">
+                                <div className="absolute top-1.5 left-1.5 w-6 h-6 border-t-[2.5px] border-l-[2.5px] border-[#DFFF52] rounded-tl-lg" />
+                                <div className="absolute top-1.5 right-1.5 w-6 h-6 border-t-[2.5px] border-r-[2.5px] border-[#DFFF52] rounded-tr-lg" />
+                                <div className="absolute bottom-1.5 left-1.5 w-6 h-6 border-b-[2.5px] border-l-[2.5px] border-[#DFFF52] rounded-bl-lg" />
+                                <div className="absolute bottom-1.5 right-1.5 w-6 h-6 border-b-[2.5px] border-r-[2.5px] border-[#DFFF52] rounded-br-lg" />
+                              </div>
+                              <div className="flex justify-center">
+                                <span className="px-3 py-1 rounded-full bg-[#191B19]/85 text-white text-[10px] font-medium backdrop-blur-sm border border-white/10 text-center">
+                                  Check readability · Confirm or Retake below
+                                </span>
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            {/* Live HTML5 Video Element (Upright Portrait 3:4 Preview) */}
+                            <video
+                              ref={videoRef}
+                              autoPlay
+                              muted
+                              playsInline
+                              onLoadedMetadata={() => {
+                                setIsCameraReady(true);
+                                setIsCameraInitializing(false);
+                              }}
+                              className={`w-full h-full object-cover transition-opacity duration-200 ${
+                                isCameraReady ? 'opacity-100' : 'opacity-0'
+                              }`}
+                            />
 
-                      {/* Subtle Camera Initialization Overlay */}
-                      {isCameraInitializing && (
-                        <div className="absolute inset-0 bg-[#F5F7F3] flex flex-col items-center justify-center p-6 text-center space-y-3 animate-fadeIn">
-                          <div className="w-12 h-12 rounded-2xl bg-[#DFFF52] text-[#191B19] flex items-center justify-center shadow-sm">
-                            <PwSpinner className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <p className="text-xs font-semibold text-[#191B19]">
-                              Initializing camera...
-                            </p>
-                            <p className="text-[11px] text-[#777F77] mt-0.5">
-                              Preparing rear lens for receipt capture
-                            </p>
-                          </div>
-                        </div>
-                      )}
+                            {/* Subtle Camera Initialization Overlay */}
+                            {isCameraInitializing && (
+                              <div className="absolute inset-0 bg-[#F5F7F3] flex flex-col items-center justify-center p-5 text-center space-y-3 animate-fadeIn">
+                                <div className="w-12 h-12 rounded-2xl bg-[#DFFF52] text-[#191B19] flex items-center justify-center shadow-sm">
+                                  <PwSpinner className="w-5 h-5" />
+                                </div>
+                                <div>
+                                  <p className="text-xs font-semibold text-[#191B19]">
+                                    Initializing camera...
+                                  </p>
+                                  <p className="text-[11px] text-[#777F77] mt-0.5">
+                                    Preparing portrait view for vertical receipts
+                                  </p>
+                                </div>
+                              </div>
+                            )}
 
-                      {/* Subtle Receipt Positioning Guidance Overlay */}
-                      {isCameraReady && (
-                        <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-4 animate-fadeIn">
-                          <div className="relative flex-1 border border-white/25 rounded-2xl overflow-hidden">
-                            {/* Corner Guide Brackets */}
-                            <div className="absolute top-2 left-2 w-5 h-5 border-t-2 border-l-2 border-[#DFFF52] rounded-tl-md" />
-                            <div className="absolute top-2 right-2 w-5 h-5 border-t-2 border-r-2 border-[#DFFF52] rounded-tr-md" />
-                            <div className="absolute bottom-2 left-2 w-5 h-5 border-b-2 border-l-2 border-[#DFFF52] rounded-bl-md" />
-                            <div className="absolute bottom-2 right-2 w-5 h-5 border-b-2 border-r-2 border-[#DFFF52] rounded-br-md" />
-                            {/* Subtle Scanning Guide Sweep */}
-                            <div className="absolute inset-x-4 h-0.5 bg-[#DFFF52]/70 animate-cameraScanSweep" />
-                          </div>
-                          <div className="mt-2 flex justify-center">
-                            <span className="px-3 py-1 rounded-full bg-[#191B19]/80 text-white text-[10px] font-medium backdrop-blur-sm">
-                              Position receipt edges inside the guide frame
-                            </span>
-                          </div>
-                        </div>
-                      )}
+                            {/* Portrait Receipt Positioning Guidance Overlay */}
+                            {isCameraReady && (
+                              <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-3 animate-fadeIn">
+                                <div className="flex justify-center">
+                                  <span className="px-2.5 py-0.5 rounded-full bg-[#191B19]/75 text-[#DFFF52] text-[10px] font-semibold tracking-tight backdrop-blur-sm border border-white/10">
+                                    Align vertical receipt
+                                  </span>
+                                </div>
+
+                                <div
+                                  data-testid="receipt-guide-frame"
+                                  className="relative flex-1 my-2 mx-1 border border-white/25 rounded-[18px] overflow-hidden shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]"
+                                >
+                                  {/* Four Clear Lime-Green Corner Guides */}
+                                  <div className="absolute top-2 left-2 w-6 h-6 border-t-[2.5px] border-l-[2.5px] border-[#DFFF52] rounded-tl-lg" />
+                                  <div className="absolute top-2 right-2 w-6 h-6 border-t-[2.5px] border-r-[2.5px] border-[#DFFF52] rounded-tr-lg" />
+                                  <div className="absolute bottom-2 left-2 w-6 h-6 border-b-[2.5px] border-l-[2.5px] border-[#DFFF52] rounded-bl-lg" />
+                                  <div className="absolute bottom-2 right-2 w-6 h-6 border-b-[2.5px] border-r-[2.5px] border-[#DFFF52] rounded-br-lg" />
+
+                                  {/* Subtle Receipt Header & Total Zone Alignment Guides */}
+                                  <div className="absolute inset-x-4 top-9 border-t border-dashed border-white/15" />
+                                  <div className="absolute inset-x-4 bottom-10 border-t border-dashed border-white/15" />
+
+                                  {/* Vertical Edge Midpoint Ticks for Long Receipts */}
+                                  <div className="absolute left-2 top-1/2 -translate-y-1/2 w-1.5 h-6 border-l-2 border-[#DFFF52]/65 rounded-full" />
+                                  <div className="absolute right-2 top-1/2 -translate-y-1/2 w-1.5 h-6 border-r-2 border-[#DFFF52]/65 rounded-full" />
+
+                                  {/* Subtle Scanning Guide Sweep */}
+                                  <div className="absolute inset-x-3 h-0.5 bg-[#DFFF52]/75 shadow-[0_0_8px_#DFFF52] animate-cameraScanSweep" />
+                                </div>
+
+                                <div className="flex justify-center">
+                                  <span className="px-3 py-1 rounded-full bg-[#191B19]/85 text-white text-[10px] font-medium backdrop-blur-sm border border-white/10 text-center">
+                                    Position receipt edges inside the guide frame
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
                   )}
 
-                  {/* Camera Action Footer when stream is active */}
-                  {!cameraError && (
-                    <div className="p-3.5 bg-[#F5F7F3] border-t border-[#E7EBE5] flex items-center justify-between gap-3">
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="px-3.5 py-2 rounded-full bg-white border border-[#E7EBE5] text-xs font-semibold text-[#191B19] inline-flex items-center gap-1.5 active:scale-95 transition-transform"
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>Upload</span>
-                      </button>
+                  {/* Camera Action Footer when stream or captured preview is active */}
+                  {(!cameraError || capturedPreviewUrl) && (
+                    <div className="p-3 bg-[#F5F7F3] border-t border-[#E7EBE5] flex items-center justify-between gap-2">
+                      {capturedPreviewUrl ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleRetakeCameraPhoto}
+                            className="px-3.5 py-2 rounded-full bg-white border border-[#E7EBE5] text-xs font-semibold text-[#191B19] inline-flex items-center gap-1.5 active:scale-95 transition-transform shrink-0"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>Retake</span>
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={handleCaptureCameraFrame}
-                        disabled={!isCameraReady}
-                        aria-label="Capture receipt photo"
-                        className="px-5 py-2.5 rounded-full bg-[#191B19] text-white text-xs font-semibold inline-flex items-center gap-2 shadow-pw-card active:scale-95 transition-all disabled:opacity-50"
-                      >
-                        <span className="w-3 h-3 rounded-full bg-[#DFFF52]" />
-                        <span>Capture Receipt</span>
-                      </button>
+                          <button
+                            type="button"
+                            onClick={handleConfirmCapturedPhoto}
+                            aria-label="Confirm and scan receipt photo"
+                            className="flex-1 py-2.5 px-4 rounded-full bg-[#191B19] text-[#DFFF52] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-pw-card active:scale-95 transition-all"
+                          >
+                            <Check className="w-3.5 h-3.5 text-[#DFFF52]" />
+                            <span>Use Photo &amp; Scan</span>
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={() => openAddFlow('manual')}
-                        className="px-3.5 py-2 rounded-full bg-white border border-[#E7EBE5] text-xs font-semibold text-[#191B19] inline-flex items-center gap-1.5 active:scale-95 transition-transform"
-                      >
-                        <PenLine className="w-3.5 h-3.5" />
-                        <span>Manual</span>
-                      </button>
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            className="px-3 py-2 rounded-full bg-white border border-[#E7EBE5] text-xs font-semibold text-[#191B19] inline-flex items-center gap-1 active:scale-95 transition-transform shrink-0"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Upload</span>
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            className="px-3 py-2 rounded-full bg-white border border-[#E7EBE5] text-xs font-semibold text-[#191B19] inline-flex items-center gap-1.5 active:scale-95 transition-transform shrink-0"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Upload</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleCaptureCameraFrame}
+                            disabled={!isCameraReady}
+                            aria-label="Capture receipt photo"
+                            className="px-4 sm:px-5 py-2.5 rounded-full bg-[#191B19] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-pw-card active:scale-95 transition-all disabled:opacity-50"
+                          >
+                            <span className="w-2.5 h-2.5 rounded-full bg-[#DFFF52] shrink-0" />
+                            <span>Capture Receipt</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openAddFlow('manual')}
+                            className="px-3 py-2 rounded-full bg-white border border-[#E7EBE5] text-xs font-semibold text-[#191B19] inline-flex items-center gap-1.5 active:scale-95 transition-transform shrink-0"
+                          >
+                            <PenLine className="w-3.5 h-3.5" />
+                            <span>Manual</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1016,12 +1147,13 @@ export function AddExpenseSheet() {
                     <button
                       type="button"
                       onClick={() => setIsReceiptImageExpanded(true)}
-                      className="w-14 h-16 rounded-2xl overflow-hidden border border-[#E7EBE5] relative shrink-0 shadow-sm group active:scale-95 transition-transform"
+                      style={{ aspectRatio: '3 / 4' }}
+                      className="w-14 aspect-[3/4] rounded-2xl overflow-hidden border border-[#E7EBE5] bg-[#191B19] relative shrink-0 shadow-sm group active:scale-95 transition-transform"
                     >
                       <img
                         src={previewImageUrl}
                         alt="Receipt thumbnail"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                        className="w-full h-full object-contain group-hover:scale-105 transition-transform"
                       />
                       <div className="absolute inset-0 bg-black/25 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                         <Eye className="w-4 h-4 text-white" />
@@ -1044,7 +1176,11 @@ export function AddExpenseSheet() {
                     )}
                     <button
                       type="button"
-                      onClick={() => setExtraction(null)}
+                      onClick={() => {
+                        setExtraction(null);
+                        setCapturedFile(null);
+                        setCapturedPreviewUrl(null);
+                      }}
                       className="text-[11px] font-semibold text-[#191B19] underline"
                     >
                       Rescan
