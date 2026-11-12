@@ -132,7 +132,7 @@ export function HomeScreen() {
     user?.fullName?.trim() || user?.email?.split('@')[0] || 'My Workspace';
 
   return (
-    <div className="space-y-4 pb-6">
+    <div className="space-y-4 pb-10">
       {/* 1. HEADER: User Name Greeting & Profile/Settings */}
       <header className="flex items-center justify-between pt-1">
         <div className="flex items-center gap-3">

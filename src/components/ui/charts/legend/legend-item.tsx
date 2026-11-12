@@ -25,8 +25,16 @@ export function LegendItem({ className = "", children }: LegendItemProps) {
         className
       )}
       data-hovered={isHovered ? "" : undefined}
-      onMouseEnter={() => setHoveredIndex(index)}
-      onMouseLeave={() => setHoveredIndex(null)}
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse") {
+          setHoveredIndex(index);
+        }
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === "mouse") {
+          setHoveredIndex(null);
+        }
+      }}
       onClick={() => setHoveredIndex(isHovered ? null : index)}
     >
       {children}

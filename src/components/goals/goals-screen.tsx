@@ -279,7 +279,7 @@ export function GoalsScreen() {
   }
 
   return (
-    <div className="space-y-4 pb-6">
+    <div className="space-y-4 pb-10">
       {/* Editorial Top Header */}
       <div className="flex items-center justify-between pt-1">
         <div className="flex items-center gap-3">

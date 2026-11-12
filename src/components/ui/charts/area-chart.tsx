@@ -74,7 +74,7 @@ export interface AreaChartProps {
   children: ReactNode;
 }
 
-const DEFAULT_MARGIN: Margin = { top: 40, right: 40, bottom: 40, left: 40 };
+const DEFAULT_MARGIN: Margin = { top: 14, right: 16, bottom: 28, left: 16 };
 
 function extractAreaConfigs(children: ReactNode): (LineConfig & AreaProps)[] {
   const configs: (LineConfig & AreaProps)[] = [];
@@ -171,7 +171,7 @@ export function AreaChart({
   return (
     <LazyMotion features={domAnimation}>
       <div
-        className={cn("relative w-full", className)}
+        className={cn("relative w-full overflow-hidden select-none", className)}
         ref={containerRef}
         style={{ aspectRatio, touchAction: "pan-y", ...style }}
       >

@@ -14,6 +14,10 @@
   --pw-border: #E7EBE5;
 
   /* Bklit UI Chart Design Tokens */
+  --chart-background: #FFFFFF;
+  --chart-foreground: #191B19;
+  --chart-foreground-muted: #777F77;
+  --chart-label: #5A625A;
   --chart-line-primary: #191B19;
   --chart-line-secondary: #84B553;
   --chart-segment-background: rgba(223, 255, 82, 0.28);
@@ -21,6 +25,14 @@
   --chart-grid: #D8DFD4;
   --chart-crosshair: #191B19;
   --chart-tooltip-background: #191B19;
+  --chart-tooltip-foreground: #FFFFFF;
+  --chart-tooltip-muted: #CFD7CB;
+  --chart-tooltip-border: #303630;
+  --chart-1: #191B19;
+  --chart-2: #84B553;
+  --chart-3: #DFFF52;
+  --chart-4: #B9D99B;
+  --chart-5: #657560;
   --chart-slice-1: #191B19;
   --chart-slice-2: #84B553;
   --chart-slice-3: #DFFF52;
@@ -29,6 +41,11 @@
   --chart-slice-6: #9BB88D;
   --chart-slice-7: #D2E3C4;
   --chart-slice-8: #364234;
+  --legend-foreground: #191B19;
+  --legend-muted: #EBF0E9;
+  --legend-muted-foreground: #777F77;
+  --legend-track: #EBF0E9;
+  --radius-xl: 0.875rem;
 }
 
 * {

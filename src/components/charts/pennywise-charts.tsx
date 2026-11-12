@@ -31,16 +31,16 @@ import { TrendingDown, TrendingUp } from 'lucide-react';
 import { useLegendItem } from '@/components/ui/charts/legend/legend-context';
 
 /**
- * Responsive aspect ratio helper:
- * Below 412px: approximately 2.6:1
- * 412px and above: 4:1
+ * Responsive aspect ratio helper for mobile chart containers:
+ * Below 380px: 1.75:1
+ * 380px and above: 1.85:1
  */
 function useIsMobileNarrow() {
   const [isNarrow, setIsNarrow] = useState(false);
 
   useEffect(() => {
     function handleResize() {
-      setIsNarrow(typeof window !== 'undefined' && window.innerWidth < 412);
+      setIsNarrow(typeof window !== 'undefined' && window.innerWidth < 380);
     }
     handleResize();
     window.addEventListener('resize', handleResize);
@@ -48,6 +48,12 @@ function useIsMobileNarrow() {
   }, []);
 
   return isNarrow;
+}
+
+function formatPct(value: number): string {
+  if (!Number.isFinite(value)) return '0%';
+  const rounded = Number(value.toFixed(1));
+  return `${rounded}%`;
 }
 
 /**
@@ -137,27 +143,50 @@ export function MonthlySpendingAreaChart({
     setSelection(null);
   }, []);
 
+  const handleModeChange = useCallback((mode: 'daily' | 'cumulative') => {
+    setViewMode(mode);
+    setSelection(null);
+  }, []);
+
+  // Peak day & prior month totals for context strip
+  const trendStats = useMemo(() => {
+    if (!dailySeries || dailySeries.length === 0) {
+      return { peakSpend: 0, peakLabel: '', priorTotal: 0 };
+    }
+    let peakSpend = 0;
+    let peakLabel = '';
+    for (const pt of dailySeries) {
+      if (pt.currentMonthSpend > peakSpend) {
+        peakSpend = pt.currentMonthSpend;
+        peakLabel = pt.dateLabel || `Day ${pt.day}`;
+      }
+    }
+    const lastPt = dailySeries[dailySeries.length - 1];
+    const priorTotal = lastPt ? lastPt.cumulativePrevious : 0;
+    return { peakSpend, peakLabel, priorTotal };
+  }, [dailySeries]);
+
   return (
-    <div className="bg-[#EBF0E9] rounded-[28px] p-4 border border-[#E7EBE5]">
+    <div className="bg-[#EBF0E9] rounded-[28px] p-4 border border-[#E7EBE5] overflow-hidden">
       {/* Top Header */}
       <div className="flex items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-2xl bg-white border border-[#E7EBE5] flex items-center justify-center text-[#191B19]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-2xl bg-white border border-[#E7EBE5] flex items-center justify-center text-[#191B19] shrink-0">
             <PwIcon name="TrendingUp" className="w-4 h-4" />
           </div>
-          <div>
-            <h3 className="text-sm font-semibold text-[#191B19] tracking-tight">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-[#191B19] tracking-tight truncate">
               Monthly Spending Trend
             </h3>
-            <p className="text-[11px] text-[#777F77]">{monthLabel}</p>
+            <p className="text-[11px] text-[#777F77] truncate">{monthLabel}</p>
           </div>
         </div>
 
         {/* Mode Toggle Pill */}
-        <div className="inline-flex items-center bg-white rounded-full p-0.5 border border-[#E7EBE5]">
+        <div className="inline-flex items-center bg-white rounded-full p-0.5 border border-[#E7EBE5] shrink-0">
           <button
             type="button"
-            onClick={() => setViewMode('daily')}
+            onClick={() => handleModeChange('daily')}
             className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all ${
               viewMode === 'daily'
                 ? 'bg-[#191B19] text-white shadow-xs'
@@ -168,7 +197,7 @@ export function MonthlySpendingAreaChart({
           </button>
           <button
             type="button"
-            onClick={() => setViewMode('cumulative')}
+            onClick={() => handleModeChange('cumulative')}
             className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all ${
               viewMode === 'cumulative'
                 ? 'bg-[#191B19] text-white shadow-xs'
@@ -190,51 +219,96 @@ export function MonthlySpendingAreaChart({
           </p>
         </div>
       ) : (
-        <div className="w-full pt-1">
-          {/* Exact Supplied AreaChart JSX Implementation */}
-          <AreaChart
-            aspectRatio={isNarrow ? '2.6 / 1' : '4 / 1'}
-            data={chartData}
-            onSelectionChange={setSelection}
-          >
-            <Grid horizontal />
-            <Area
-              curve={curveMonotoneX}
-              dataKey="revenue"
-              fill="var(--chart-line-primary)"
-              fillOpacity={0.3}
-              strokeWidth={2}
-            />
-            <Area
-              curve={curveMonotoneX}
-              dataKey="costs"
-              fill="var(--chart-line-secondary)"
-              fillOpacity={0.2}
-              strokeWidth={1.5}
-            />
-            <SegmentBackground />
-            <SegmentLineFrom />
-            <SegmentLineTo />
-            <XAxis />
-            <ChartTooltip
-              rows={(point) => [
-                {
-                  color: 'var(--chart-line-primary)',
-                  label: `${monthLabel} (${viewMode})`,
-                  value: formatCurrency(Number(point.revenue || 0), currency),
-                },
-                {
-                  color: 'var(--chart-line-secondary)',
-                  label: `Prior Month (${viewMode})`,
-                  value: formatCurrency(Number(point.costs || 0), currency),
-                },
-              ]}
-            />
-          </AreaChart>
+        <div className="w-full space-y-2.5">
+          {/* Compact Summary & Series Legend Strip */}
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-white/75 border border-[#DFE7DC] text-[11px]">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="w-2 h-2 rounded-full bg-[#191B19] shrink-0" />
+                <span className="text-[#777F77] truncate">
+                  {viewMode === 'daily' ? 'Peak day:' : 'Cumulative:'}
+                </span>
+                <span className="font-bold text-[#191B19] tabular-nums shrink-0">
+                  {formatCurrency(
+                    viewMode === 'daily' ? trendStats.peakSpend : totalExpenses,
+                    currency
+                  )}
+                </span>
+                {viewMode === 'daily' && trendStats.peakLabel && (
+                  <span className="text-[10px] text-[#777F77] shrink-0">
+                    ({trendStats.peakLabel})
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0 text-[10px] font-medium text-[#777F77]">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#191B19]" />
+                Current
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#84B553]" />
+                Prior
+              </span>
+            </div>
+          </div>
+
+          {/* Contained Plot Surface */}
+          <div className="rounded-2xl bg-white/85 border border-[#DFE7DC] px-2 pt-2.5 pb-1.5 overflow-hidden">
+            <AreaChart
+              key={viewMode}
+              aspectRatio={isNarrow ? '1.75 / 1' : '1.85 / 1'}
+              className="min-h-[176px]"
+              margin={{ top: 14, right: 16, bottom: 28, left: 16 }}
+              data={chartData}
+              onSelectionChange={setSelection}
+            >
+              <Grid horizontal />
+              <Area
+                curve={curveMonotoneX}
+                dataKey="revenue"
+                fill="var(--chart-line-primary)"
+                fillOpacity={0.28}
+                strokeWidth={2.25}
+              />
+              <Area
+                curve={curveMonotoneX}
+                dataKey="costs"
+                fill="var(--chart-line-secondary)"
+                fillOpacity={0.18}
+                strokeWidth={1.75}
+              />
+              <SegmentBackground />
+              <SegmentLineFrom />
+              <SegmentLineTo />
+              <XAxis />
+              <ChartTooltip
+                rows={(point) => [
+                  {
+                    color: 'var(--chart-line-primary)',
+                    label:
+                      viewMode === 'daily'
+                        ? `${monthLabel.split(' ')[0]} Daily`
+                        : `${monthLabel.split(' ')[0]} Total`,
+                    value: formatCurrency(Number(point.revenue || 0), currency),
+                  },
+                  {
+                    color: 'var(--chart-line-secondary)',
+                    label:
+                      viewMode === 'daily'
+                        ? 'Prior Month Daily'
+                        : 'Prior Month Total',
+                    value: formatCurrency(Number(point.costs || 0), currency),
+                  },
+                ]}
+              />
+            </AreaChart>
+          </div>
 
           {/* Interactive Range Selection Callout */}
           {selectedRangeSummary && (
-            <div className="mt-3 px-3.5 py-2.5 rounded-2xl bg-[#191B19] text-white flex items-center justify-between text-xs animate-fadeIn shadow-pw-card">
+            <div className="px-3.5 py-2.5 rounded-2xl bg-[#191B19] text-white flex items-center justify-between text-xs animate-fadeIn shadow-pw-card">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="w-2 h-2 rounded-full bg-[#DFFF52] shrink-0" />
                 <span className="text-[11px] text-[#E7EBE5] truncate">
@@ -317,18 +391,18 @@ export function PreviousMonthComparisonChart({
   }, [dailySeries]);
 
   return (
-    <div className="bg-white rounded-[28px] p-4 border border-[#E7EBE5] shadow-pw-card">
+    <div className="bg-white rounded-[28px] p-4 border border-[#E7EBE5] shadow-pw-card overflow-hidden">
       {/* Header */}
       <div className="flex items-start justify-between gap-2 mb-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-2xl bg-[#EBF0E9] flex items-center justify-center text-[#191B19]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-2xl bg-[#EBF0E9] flex items-center justify-center text-[#191B19] shrink-0">
             <PwIcon name="Calendar" className="w-4 h-4" />
           </div>
-          <div>
-            <h3 className="text-sm font-semibold text-[#191B19] tracking-tight">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-[#191B19] tracking-tight truncate">
               Previous Month Comparison
             </h3>
-            <p className="text-[11px] text-[#777F77]">
+            <p className="text-[11px] text-[#777F77] truncate">
               Cumulative spending trajectory
             </p>
           </div>
@@ -337,7 +411,7 @@ export function PreviousMonthComparisonChart({
         {/* Difference Badge in Monetary & Percentage terms */}
         {hasAnyData && (
           <div
-            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 ${
+            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 ${
               isSpendingLower
                 ? 'bg-[#DFFF52] text-[#191B19]'
                 : isSpendingHigher
@@ -363,38 +437,38 @@ export function PreviousMonthComparisonChart({
       </div>
 
       {/* Monetary Summary Strip */}
-      <div className="grid grid-cols-2 gap-2.5 mb-3">
+      <div className="grid grid-cols-2 gap-2.5 mb-2.5">
         <div className="rounded-2xl bg-[#F5F7F3] p-3 border border-[#E7EBE5]">
           <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#191B19]" />
+            <span className="w-2 h-2 rounded-full bg-[#191B19] shrink-0" />
             <span className="text-[11px] text-[#777F77] font-medium truncate">
               {monthLabel}
             </span>
           </div>
-          <p className="text-sm font-semibold text-[#191B19] mt-1">
+          <p className="text-sm font-semibold text-[#191B19] mt-1 tabular-nums">
             {formatCurrency(totalExpenses, currency)}
           </p>
         </div>
 
         <div className="rounded-2xl bg-[#F5F7F3] p-3 border border-[#E7EBE5]">
           <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#84B553]" />
+            <span className="w-2 h-2 rounded-full bg-[#84B553] shrink-0" />
             <span className="text-[11px] text-[#777F77] font-medium truncate">
               {previousMonthLabel}
             </span>
           </div>
-          <p className="text-sm font-semibold text-[#191B19] mt-1">
+          <p className="text-sm font-semibold text-[#191B19] mt-1 tabular-nums">
             {formatCurrency(previousMonthExpenses, currency)}
           </p>
         </div>
       </div>
 
       {/* Difference Callout Banner */}
-      <div className="mb-3 px-3 py-2 rounded-2xl bg-[#EBF0E9]/70 flex items-center justify-between text-xs">
-        <span className="text-[#777F77]">
+      <div className="mb-3 px-3 py-2 rounded-2xl bg-[#EBF0E9]/70 flex items-center justify-between gap-2 text-xs">
+        <span className="text-[#777F77] truncate">
           Difference vs {previousMonthLabel.split(' ')[0]}
         </span>
-        <span className="font-semibold text-[#191B19]">
+        <span className="font-semibold text-[#191B19] text-right shrink-0">
           {formatCurrency(expenseDifferenceAmount, currency, { showSign: true })}
           {expenseDifferencePercent !== null
             ? ` (${expenseDifferencePercent > 0 ? '+' : ''}${expenseDifferencePercent}%)`
@@ -412,10 +486,11 @@ export function PreviousMonthComparisonChart({
           </p>
         </div>
       ) : (
-        <div className="w-full pt-1">
-          {/* Exact Supplied AreaChart JSX Implementation */}
+        <div className="rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] px-2 pt-2.5 pb-1.5 overflow-hidden">
           <AreaChart
-            aspectRatio={isNarrow ? '2.6 / 1' : '4 / 1'}
+            aspectRatio={isNarrow ? '1.75 / 1' : '1.85 / 1'}
+            className="min-h-[176px]"
+            margin={{ top: 14, right: 16, bottom: 28, left: 16 }}
             data={chartData}
           >
             <Grid horizontal />
@@ -423,15 +498,15 @@ export function PreviousMonthComparisonChart({
               curve={curveMonotoneX}
               dataKey="revenue"
               fill="var(--chart-line-primary)"
-              fillOpacity={0.3}
-              strokeWidth={2}
+              fillOpacity={0.28}
+              strokeWidth={2.25}
             />
             <Area
               curve={curveMonotoneX}
               dataKey="costs"
               fill="var(--chart-line-secondary)"
-              fillOpacity={0.2}
-              strokeWidth={1.5}
+              fillOpacity={0.18}
+              strokeWidth={1.75}
             />
             <SegmentBackground />
             <SegmentLineFrom />
@@ -461,16 +536,23 @@ export function PreviousMonthComparisonChart({
 /**
  * Legend Item Details — displays formatted amount and percentage
  */
-function CategoryLegendStats({ currency }: { currency: string }) {
-  const { item, percentage } = useLegendItem();
+function CategoryLegendStats({
+  currency,
+  totalExpenses,
+}: {
+  currency: string;
+  totalExpenses: number;
+}) {
+  const { item } = useLegendItem();
+  const pct = totalExpenses > 0 ? (item.value / totalExpenses) * 100 : 0;
 
   return (
     <div className="flex items-center gap-2 shrink-0">
-      <span className="text-xs font-semibold text-[#191B19]">
+      <span className="text-xs font-semibold text-[#191B19] tabular-nums">
         {formatCurrency(item.value, currency)}
       </span>
-      <span className="text-[10px] font-semibold text-[#191B19] bg-[#EBF0E9] px-2 py-0.5 rounded-full">
-        {percentage.toFixed(0)}%
+      <span className="text-[10px] font-semibold text-[#191B19] bg-[#EBF0E9] px-2 py-0.5 rounded-full tabular-nums">
+        {formatPct(pct)}
       </span>
     </div>
   );
@@ -500,6 +582,11 @@ export function CategoryDonutChart({
 }) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
+  // Reset active category if month or breakdown changes
+  useEffect(() => {
+    setHoveredIndex(null);
+  }, [monthLabel, breakdown.length]);
+
   // Map real Supabase/Ledger breakdown to Bklit pie data
   const pieData = useMemo(() => {
     return breakdown.map((item, idx) => ({
@@ -528,32 +615,43 @@ export function CategoryDonutChart({
   const LegendItemComponent = LegendItem;
 
   return (
-    <div className="bg-white rounded-[28px] p-4 border border-[#E7EBE5] shadow-pw-card">
+    <div className="bg-white rounded-[28px] p-4 border border-[#E7EBE5] shadow-pw-card overflow-hidden">
       {/* Card Header */}
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-2xl bg-[#EBF0E9] flex items-center justify-center text-[#191B19]">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-2xl bg-[#EBF0E9] flex items-center justify-center text-[#191B19] shrink-0">
             <PwIcon name="CircleDot" className="w-4 h-4" />
           </div>
-          <div>
-            <h3 className="text-sm font-semibold text-[#191B19] tracking-tight">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-[#191B19] tracking-tight truncate">
               Category Analytics
             </h3>
-            <p className="text-[11px] text-[#777F77]">
+            <p className="text-[11px] text-[#777F77] truncate">
               Tap any slice or legend item to inspect
             </p>
           </div>
         </div>
-        {activeCategory ? (
-          <PercentagePillBadge
-            percentage={activeCategory.percentage}
-            variant="lime"
-          />
-        ) : (
-          <span className="text-xs font-semibold text-[#191B19] px-2.5 py-1 rounded-full bg-[#EBF0E9]">
-            {breakdown.length} {breakdown.length === 1 ? 'Category' : 'Categories'}
-          </span>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {activeCategory ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setHoveredIndex(null)}
+                className="px-2.5 py-1 rounded-full bg-[#F5F7F3] hover:bg-[#EBF0E9] border border-[#E7EBE5] text-[10px] font-semibold text-[#191B19] transition-colors"
+              >
+                All
+              </button>
+              <PercentagePillBadge
+                percentage={Number(activeCategory.percentage.toFixed(1))}
+                variant="lime"
+              />
+            </>
+          ) : (
+            <span className="text-xs font-semibold text-[#191B19] px-2.5 py-1 rounded-full bg-[#EBF0E9]">
+              {breakdown.length} {breakdown.length === 1 ? 'Category' : 'Categories'}
+            </span>
+          )}
+        </div>
       </div>
 
       {breakdown.length === 0 ? (
@@ -566,33 +664,45 @@ export function CategoryDonutChart({
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3.5">
           {/* Centered Bklit Pie Chart */}
-          <div className="flex items-center justify-center py-2">
+          <div className="flex items-center justify-center py-2 rounded-2xl bg-[#F5F7F3]/70 border border-[#E7EBE5]/80">
             <PieChart
               data={pieData}
               hoveredIndex={hoveredIndex}
-              innerRadius={55}
+              hoverOffset={6}
+              innerRadius={58}
               onHoverChange={setHoveredIndex}
-              size={180}
+              size={188}
             >
               {pieData.map((_, i) => (
                 <PieSlice index={i} key={i} />
               ))}
               <PieCenter defaultLabel="Total Spent">
                 {({ value, label, isHovered }) => (
-                  <div className="flex flex-col items-center justify-center text-center px-2 select-none">
-                    <span className="text-[10px] font-semibold text-[#777F77] uppercase tracking-wider truncate max-w-[88px]">
+                  <div
+                    onClick={() => {
+                      if (isHovered) setHoveredIndex(null);
+                    }}
+                    className={`flex flex-col items-center justify-center text-center px-2 select-none ${
+                      isHovered ? 'cursor-pointer pointer-events-auto' : ''
+                    }`}
+                  >
+                    <span className="text-[9px] font-semibold text-[#777F77] uppercase tracking-wider leading-tight max-w-[100px] line-clamp-1">
                       {isHovered ? label : 'Total Spent'}
                     </span>
-                    <span className="text-sm font-bold text-[#191B19] tracking-tight mt-0.5">
+                    <span className="text-sm font-bold text-[#191B19] tracking-tight mt-0.5 tabular-nums">
                       {formatCurrency(value, currency, {
                         compact: value >= 100000,
                       })}
                     </span>
-                    {isHovered && totalExpenses > 0 && (
-                      <span className="text-[9px] font-semibold text-[#191B19] bg-[#DFFF52] px-1.5 py-0.2 rounded-full mt-0.5">
-                        {((value / totalExpenses) * 100).toFixed(0)}%
+                    {isHovered && totalExpenses > 0 ? (
+                      <span className="text-[10px] font-semibold text-[#191B19] bg-[#DFFF52] px-2 py-0.5 rounded-full mt-1 leading-none">
+                        {formatPct((value / totalExpenses) * 100)}
+                      </span>
+                    ) : (
+                      <span className="text-[9px] font-medium text-[#777F77] mt-0.5">
+                        {monthLabel.split(' ')[0]}
                       </span>
                     )}
                   </div>
@@ -608,25 +718,37 @@ export function CategoryDonutChart({
             onHoverChange={setHoveredIndex}
             className="w-full space-y-1.5"
           >
-            <LegendItemComponent className="flex items-center justify-between p-2 rounded-2xl transition-all hover:bg-[#F5F7F3]">
+            <LegendItemComponent className="flex items-center justify-between px-3 py-2.5 rounded-2xl border border-transparent data-[hovered]:border-[#DFE7DC] data-[hovered]:bg-[#F5F7F3] transition-all hover:bg-[#F5F7F3]">
               <div className="flex items-center gap-2.5 min-w-0">
                 <LegendMarker className="w-2.5 h-2.5 rounded-full shrink-0" />
                 <LegendLabel className="text-xs font-semibold text-[#191B19] truncate" />
               </div>
-              <CategoryLegendStats currency={currency} />
+              <CategoryLegendStats
+                currency={currency}
+                totalExpenses={totalExpenses}
+              />
             </LegendItemComponent>
           </Legend>
 
-          {/* Filter Action Pill if callback is provided and a category is active */}
-          {onSelectCategoryFilter && activeCategory && (
-            <div className="flex justify-end pt-1 animate-fadeIn">
+          {/* Action Row when a category is active */}
+          {activeCategory && (
+            <div className="flex items-center justify-between gap-2 pt-1 animate-fadeIn">
               <button
                 type="button"
-                onClick={() => onSelectCategoryFilter(activeCategory.category)}
-                className="px-3 py-1.5 rounded-full bg-[#191B19] text-white text-[11px] font-medium hover:bg-[#202320] transition-colors"
+                onClick={() => setHoveredIndex(null)}
+                className="px-3 py-1.5 rounded-full bg-[#F5F7F3] hover:bg-[#EBF0E9] border border-[#E7EBE5] text-[#191B19] text-[11px] font-semibold transition-colors"
               >
-                Filter by {activeCategory.category}
+                Show All Categories
               </button>
+              {onSelectCategoryFilter && (
+                <button
+                  type="button"
+                  onClick={() => onSelectCategoryFilter(activeCategory.category)}
+                  className="px-3.5 py-1.5 rounded-full bg-[#191B19] text-white text-[11px] font-semibold hover:bg-[#202320] transition-colors"
+                >
+                  Filter by {activeCategory.category}
+                </button>
+              )}
             </div>
           )}
         </div>

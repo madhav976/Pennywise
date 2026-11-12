@@ -30,7 +30,7 @@ export function TooltipHeader({ children, className }: TooltipHeaderProps) {
   return (
     <div
       className={cn(
-        "border-b px-3.5 py-2.5 text-left font-medium text-chart-tooltip-foreground text-sm",
+        "border-b border-white/15 px-3 py-1.5 text-left font-semibold text-[#DFFF52] text-[11px] leading-tight tracking-tight",
         className
       )}
     >
@@ -47,30 +47,38 @@ export function TooltipContent({ title, rows, children }: TooltipContentProps) {
     <div>
       {title && <TooltipHeader>{title}</TooltipHeader>}
       {hasBody && (
-        <div className="px-3.5 py-3">
+        <div className="px-3 py-2">
           {rows.length > 0 && (
-            <div className="space-y-2">
-              {rows.map((row) => (
-                <div
-                  className="flex items-center justify-between gap-6"
-                  key={`${row.label}-${row.color}`}
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      className="size-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: row.color }}
-                    />
-                    <span className="truncate text-chart-tooltip-muted text-sm">
-                      {row.label}
+            <div className="space-y-1.5">
+              {rows.map((row) => {
+                const isDarkPrimaryDot =
+                  row.color === "var(--chart-line-primary)" ||
+                  row.color === "#191B19";
+                const resolvedDotColor = isDarkPrimaryDot
+                  ? "#DFFF52"
+                  : row.color;
+                return (
+                  <div
+                    className="flex items-center justify-between gap-3"
+                    key={`${row.label}-${row.color}`}
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className="size-2 shrink-0 rounded-full ring-1 ring-white/30"
+                        style={{ backgroundColor: resolvedDotColor }}
+                      />
+                      <span className="truncate text-[#E7EBE5] text-[11px] font-medium">
+                        {row.label}
+                      </span>
+                    </div>
+                    <span className="text-right font-bold text-white text-[11px] tabular-nums shrink-0">
+                      {typeof row.value === "number"
+                        ? intFmt(row.value)
+                        : row.value}
                     </span>
                   </div>
-                  <span className="text-right font-medium text-chart-tooltip-foreground text-sm tabular-nums">
-                    {typeof row.value === "number"
-                      ? intFmt(row.value)
-                      : row.value}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -78,7 +86,7 @@ export function TooltipContent({ title, rows, children }: TooltipContentProps) {
             <div
               className={
                 rows.length > 0
-                  ? "mt-2 transition-opacity duration-200 ease-out"
+                  ? "mt-1.5 transition-opacity duration-200 ease-out"
                   : "transition-opacity duration-200 ease-out"
               }
             >

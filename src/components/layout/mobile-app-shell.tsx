@@ -112,7 +112,7 @@ export function MobileAppShell() {
         )}
 
         {/* Main Scrollable Screen Content with Page-to-Page Transition */}
-        <main className="flex-1 px-4 pt-4 pb-28 overflow-x-hidden">
+        <main className="flex-1 px-4 pt-4 pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] overflow-x-hidden">
           <div key={activeTab} className="animate-pageEnter">
             {activeTab === 'home' && <HomeScreen />}
             {activeTab === 'transactions' && <TransactionsScreen />}
@@ -124,9 +124,9 @@ export function MobileAppShell() {
         {/* Fixed Bottom Navigation Bar */}
         <nav
           aria-label="Primary Bottom Navigation"
-          className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 px-3 pb-3 pt-1 bg-gradient-to-t from-[#F5F7F3] via-[#F5F7F3]/95 to-transparent"
+          className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pt-2 bg-gradient-to-t from-[#F5F7F3] via-[#F5F7F3]/95 to-transparent pointer-events-none"
         >
-          <div className="bg-[#202320] text-white rounded-[28px] px-1.5 py-2 shadow-pw-nav grid grid-cols-5 items-center border border-[#191B19]">
+          <div className="pointer-events-auto bg-[#202320] text-white rounded-[28px] px-1.5 py-2 shadow-pw-nav grid grid-cols-5 items-center border border-[#191B19]">
             {navItems.map((item) => {
               const Icon = item.icon;
               if (item.id === 'add') {

@@ -226,8 +226,8 @@ function resolveBoxPlacement({
       : 0;
     return { x: xWithMargin, y: firstLineY + margin.top };
   }
-  const top = margin.top + topOffset;
-  return { top, x: xWithMargin, y: top };
+  const targetY = margin.top + topOffset + 24;
+  return { x: xWithMargin, y: targetY };
 }
 
 const ChartTooltipInner = memo(function ChartTooltipInner({
@@ -587,6 +587,7 @@ const ChartTooltipInner = memo(function ChartTooltipInner({
         containerRef={containerRef}
         containerWidth={width}
         exit={exit}
+        offset={10}
         panelStyle={panelStyle}
         springConfig={boxMotion.springConfig}
         {...boxPlacement}
@@ -660,26 +661,28 @@ function DatePillTrackerInner({
   springConfig,
   visible,
 }: DatePillTrackerProps) {
+  const { width } = useChartStable();
   const { tooltipSpring } = useChartConfig();
   const effectiveSpring = springConfig ?? tooltipSpring;
-  const animatedX = useSpring(xWithMargin, effectiveSpring);
+  const clampedX = Math.max(32, Math.min(xWithMargin, Math.max(32, width - 32)));
+  const animatedX = useSpring(clampedX, effectiveSpring);
 
   if (!discreteInteraction) {
-    animatedX.set(xWithMargin);
+    animatedX.set(clampedX);
   }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: we need to jump the animatedX when the visible prop changes
   useEffect(() => {
-    animatedX.set(xWithMargin);
+    animatedX.set(clampedX);
   }, [animatedX, visible]);
 
   return (
     <m.div
-      className="pointer-events-none absolute z-50 w-max"
+      className="pointer-events-none absolute z-40 w-max"
       style={{
-        left: discreteInteraction ? xWithMargin : animatedX,
+        left: discreteInteraction ? clampedX : animatedX,
         transform: "translateX(-50%)",
-        bottom: 4,
+        bottom: 2,
       }}
     >
       <DateTicker

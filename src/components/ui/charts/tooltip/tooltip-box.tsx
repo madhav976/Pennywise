@@ -92,11 +92,11 @@ export interface TooltipBoxProps {
  * tokens (`border`, `--radius`) and Tailwind utilities.
  */
 export const TOOLTIP_PANEL_CLASS_NAME =
-  "relative min-w-[160px] rounded-xl border not-dark:bg-clip-padding text-chart-tooltip-foreground shadow-lg/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-xl)-1px)] before:shadow-[0_1px_rgb(0_0_0/0.04)] dark:before:shadow-[0_-1px_rgb(255_255_255/0.06)]";
+  "relative min-w-[136px] max-w-[205px] rounded-2xl border border-white/15 text-chart-tooltip-foreground shadow-pw-elevated";
 
 /** Clips content to the panel's inner radius without clipping the edge highlight. */
 export const TOOLTIP_PANEL_INNER_CLASS_NAME =
-  "overflow-hidden rounded-[calc(var(--radius-xl)-1px)]";
+  "overflow-hidden rounded-[15px]";
 
 /** Panel scale/fade-in on show. */
 const PANEL_ENTRANCE_SPRING = {
@@ -461,11 +461,11 @@ function moveTo(
   }
 }
 
-const DEFAULT_TOOLTIP_WIDTH = 180;
-const DEFAULT_TOOLTIP_HEIGHT = 80;
+const DEFAULT_TOOLTIP_WIDTH = 164;
+const DEFAULT_TOOLTIP_HEIGHT = 64;
 
 /** Panel position beside the cursor: flips left near the right edge and is
- * clamped vertically inside the container. */
+ * strictly clamped both horizontally and vertically inside the container. */
 function resolveTooltipTarget({
   x,
   flipX = x,
@@ -485,14 +485,17 @@ function resolveTooltipTarget({
   containerWidth: number;
   containerHeight: number;
 }) {
-  const flipped = flipX + width + offset > containerWidth;
+  const edgePad = 6;
+  const bottomSafePad = 28;
+  const flipped = flipX + width + offset > containerWidth - edgePad;
+  const rawLeft = flipped ? x - offset - width : x + offset;
+  const maxLeft = Math.max(edgePad, containerWidth - width - edgePad);
+  const maxTop = Math.max(edgePad, containerHeight - height - bottomSafePad);
+
   return {
     flipped,
-    left: flipped ? x - offset - width : x + offset,
-    top: Math.max(
-      offset,
-      Math.min(y - height / 2, containerHeight - height - offset)
-    ),
+    left: Math.max(edgePad, Math.min(rawLeft, maxLeft)),
+    top: Math.max(edgePad, Math.min(y - height / 2, maxTop)),
   };
 }
 

@@ -115,6 +115,26 @@ export function useChartInteraction({
   const lastHoveredXRef = useRef<number | null>(null);
   const touchStartPosRef = useRef<{ clientX: number; clientY: number; chartX: number } | null>(null);
   const isTouchDraggingRef = useRef(false);
+  const svgElementRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      if (lastHoveredXRef.current === null) {
+        return;
+      }
+      const svg = svgElementRef.current;
+      if (svg && event.target instanceof Node && !svg.contains(event.target)) {
+        lastHoveredXRef.current = null;
+        clearTooltip();
+      }
+    };
+    document.addEventListener("pointerdown", handleOutsidePointerDown, {
+      passive: true,
+    });
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointerDown);
+    };
+  }, [clearTooltip]);
 
   const resolveTooltipFromX = useCallback(
     (pixelX: number): TooltipData | null => {
@@ -185,17 +205,21 @@ export function useChartInteraction({
         if (!svg) {
           return null;
         }
+        svgElementRef.current = svg;
         point = localPoint(svg, touch);
       } else {
+        svgElementRef.current = event.currentTarget.ownerSVGElement;
         point = localPoint(event);
       }
 
       if (!point) {
         return null;
       }
-      return point.x - margin.left;
+      const maxRange = xScale.range()[1] ?? 0;
+      const rawX = point.x - margin.left;
+      return maxRange > 0 ? Math.max(0, Math.min(rawX, maxRange)) : Math.max(0, rawX);
     },
-    [margin.left]
+    [margin.left, xScale]
   );
 
   const handleMouseMove = useCallback(
@@ -251,9 +275,13 @@ export function useChartInteraction({
       }
       isDraggingRef.current = true;
       dragStartXRef.current = chartX;
-      clearTooltip();
+      lastHoveredXRef.current = chartX;
+      const tooltip = resolveTooltipFromX(chartX);
+      if (tooltip) {
+        scheduleTooltip(tooltip);
+      }
     },
-    [getChartX, clearTooltip]
+    [getChartX, resolveTooltipFromX, scheduleTooltip]
   );
 
   const handleMouseUp = useCallback(() => {
@@ -328,29 +356,15 @@ export function useChartInteraction({
             return;
           }
 
-          // User is dragging across chart horizontally
-          if (dx > dy && dx > 8) {
+          if (dx > dy && dx > 6) {
             isTouchDraggingRef.current = true;
-            clearTooltip();
-            const startX = Math.min(start.chartX, chartX);
-            const endX = Math.max(start.chartX, chartX);
-            setSelection({
-              startX,
-              endX,
-              startIndex: resolveIndexFromX(startX),
-              endIndex: resolveIndexFromX(endX),
-              active: true,
-            });
-            return;
           }
         }
 
-        if (!isTouchDraggingRef.current) {
-          lastHoveredXRef.current = chartX;
-          const tooltip = resolveTooltipFromX(chartX);
-          if (tooltip) {
-            scheduleTooltip(tooltip);
-          }
+        lastHoveredXRef.current = chartX;
+        const tooltip = resolveTooltipFromX(chartX);
+        if (tooltip) {
+          scheduleTooltip(tooltip);
         }
       } else if (event.touches.length === 2) {
         const x0 = getChartX(event, 0);

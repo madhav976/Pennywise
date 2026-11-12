@@ -88,7 +88,7 @@ const XAxisLabel = memo(function XAxisLabel({
       className="absolute"
       style={{
         left: x,
-        bottom: 12,
+        bottom: 5,
         width: 0,
         display: "flex",
         justifyContent: "center",
@@ -98,10 +98,10 @@ const XAxisLabel = memo(function XAxisLabel({
       }}
     >
       <span
-        className="whitespace-nowrap text-chart-label text-xs"
+        className="whitespace-nowrap text-chart-label text-[10px] font-medium"
         style={{
           opacity,
-          transition: "opacity 0.4s ease-in-out",
+          transition: "opacity 0.25s ease-in-out",
         }}
       >
         {label}
@@ -606,10 +606,10 @@ const XAxisInner = memo(function XAxisInner({
   } = useChartStable();
   const tooltipData = useChartHoverSelector(selectTooltipData);
   const dateLabels = labelsProp ?? contextDateLabels;
-  const resolvedNumTicks = useMemo(
-    () => resolveResponsiveChartLabelCount(numTicks, width, 5),
-    [numTicks, width]
-  );
+  const resolvedNumTicks = useMemo(() => {
+    const count = resolveResponsiveChartLabelCount(numTicks, width, 5);
+    return width < 300 ? Math.min(count, 4) : count;
+  }, [numTicks, width]);
 
   const labelsToShow = useMemo(() => {
     const projectionExtendsScale =
@@ -673,21 +673,27 @@ const XAxisInner = memo(function XAxisInner({
 
   return createPortal(
     <div className="pointer-events-none absolute inset-0">
-      {labelsToShow.map((item) => (
-        <XAxisLabel
-          animatePosition={xDomain == null}
-          key={`${item.date.getTime()}-${item.x}`}
-          label={item.label}
-          opacity={xAxisLabelOpacity(
-            item.label,
-            item.x,
-            crosshairX,
-            hoveredLabel,
-            tickerHalfWidth
-          )}
-          x={item.x}
-        />
-      ))}
+      {labelsToShow.map((item) => {
+        const clampedX = Math.max(
+          18,
+          Math.min(item.x, Math.max(18, width - 18))
+        );
+        return (
+          <XAxisLabel
+            animatePosition={xDomain == null}
+            key={`${item.date.getTime()}-${item.x}`}
+            label={item.label}
+            opacity={xAxisLabelOpacity(
+              item.label,
+              clampedX,
+              crosshairX,
+              hoveredLabel,
+              tickerHalfWidth
+            )}
+            x={clampedX}
+          />
+        );
+      })}
     </div>,
     container
   );

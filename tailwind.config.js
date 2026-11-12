@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
+  darkMode: 'class',
   content: [
     './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
     './src/components/**/*.{js,ts,jsx,tsx,mdx}',
@@ -28,6 +29,16 @@ module.exports = {
           warning: '#E67E22',
           'warning-soft': '#FFF6ED',
         },
+        'chart-tooltip-background': 'var(--chart-tooltip-background)',
+        'chart-tooltip-foreground': 'var(--chart-tooltip-foreground)',
+        'chart-tooltip-muted': 'var(--chart-tooltip-muted)',
+        'chart-label': 'var(--chart-label)',
+        'chart-foreground': 'var(--chart-foreground)',
+        'chart-foreground-muted': 'var(--chart-foreground-muted)',
+        'legend-foreground': 'var(--legend-foreground)',
+        'legend-muted': 'var(--legend-muted)',
+        'legend-muted-foreground': 'var(--legend-muted-foreground)',
+        'legend-track': 'var(--legend-track)',
       },
       borderRadius: {
         '2xl': '1.125rem',

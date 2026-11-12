@@ -10,7 +10,7 @@ import {
 } from "motion/react";
 import { memo, type RefObject, useLayoutEffect, useMemo, useRef } from "react";
 
-const TICKER_ITEM_HEIGHT = 24;
+const TICKER_ITEM_HEIGHT = 18;
 const TICKER_SPRING = { stiffness: 400, damping: 35 };
 /** Full scroll stacks are skipped above this count — single label + instant updates. */
 const COMPACT_TICKER_THRESHOLD = 60;
@@ -178,15 +178,15 @@ const DateTickerCompact = memo(function DateTickerCompact({
   useActiveItemWidth(stackRef, labelItems, 0, width, reduceMotion, label);
 
   return (
-    <div className="overflow-hidden rounded-full bg-zinc-900 px-4 py-1 text-white shadow-lg dark:bg-zinc-100 dark:text-zinc-900">
-      <m.div className="relative h-6" style={{ width }}>
+    <div className="overflow-hidden rounded-full bg-[#191B19] border border-[#303630] px-2.5 py-0.5 text-[#DFFF52] shadow-xs">
+      <m.div className="relative h-[18px]" style={{ width }}>
         <m.div
-          className="absolute top-0 left-1/2 flex h-6 items-center"
+          className="absolute top-0 left-1/2 flex h-[18px] items-center"
           ref={stackRef}
           style={{ x: "-50%" }}
         >
           <span
-            className="whitespace-nowrap font-medium text-sm"
+            className="whitespace-nowrap font-semibold text-[11px]"
             data-ticker-item
           >
             {label}
@@ -268,12 +268,12 @@ const DateTickerInner = memo(function DateTickerInner({
   }, [currentMonthIndex, monthY, reduceMotion]);
 
   return (
-    <div className="overflow-hidden rounded-full bg-zinc-900 px-4 py-1 text-white shadow-lg dark:bg-zinc-100 dark:text-zinc-900">
-      <div className="relative h-6 overflow-hidden">
+    <div className="overflow-hidden rounded-full bg-[#191B19] border border-[#303630] px-2.5 py-0.5 text-[#DFFF52] shadow-xs">
+      <div className="relative h-[18px] overflow-hidden">
         <div className="flex items-center justify-center gap-1">
           {/* Month stack */}
           <m.div
-            className="relative h-6 overflow-hidden"
+            className="relative h-[18px] overflow-hidden"
             style={{ width: monthWidth }}
           >
             <m.div
@@ -283,11 +283,11 @@ const DateTickerInner = memo(function DateTickerInner({
             >
               {monthSegments.map((segment) => (
                 <div
-                  className="flex h-6 shrink-0 items-center justify-center"
+                  className="flex h-[18px] shrink-0 items-center justify-center"
                   data-ticker-item
                   key={segment.key}
                 >
-                  <span className="whitespace-nowrap font-medium text-sm">
+                  <span className="whitespace-nowrap font-semibold text-[11px]">
                     {segment.value}
                   </span>
                 </div>
@@ -297,7 +297,7 @@ const DateTickerInner = memo(function DateTickerInner({
 
           {/* Second-part stack (day or year) */}
           <m.div
-            className="relative h-6 overflow-hidden"
+            className="relative h-[18px] overflow-hidden"
             style={{ width: dayWidth }}
           >
             <m.div
@@ -307,11 +307,11 @@ const DateTickerInner = memo(function DateTickerInner({
             >
               {daySegments.map((segment) => (
                 <div
-                  className="flex h-6 shrink-0 items-center justify-center"
+                  className="flex h-[18px] shrink-0 items-center justify-center"
                   data-ticker-item
                   key={segment.key}
                 >
-                  <span className="whitespace-nowrap font-medium text-sm">
+                  <span className="whitespace-nowrap font-semibold text-[11px]">
                     {segment.value}
                   </span>
                 </div>

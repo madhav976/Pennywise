@@ -483,15 +483,22 @@ export const PieSlice = memo(function PieSlice({
 
   return (
     <g style={{ cursor: "pointer" }}>
-      {/* Invisible hitbox - stays in place, handles hover events */}
+      {/* Invisible hitbox - stays in place, handles hover/tap events */}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: SVG path used as hover hitbox for visualization */}
       <path
         d={hitboxPath}
         fill="transparent"
-        onMouseEnter={() => setHoveredIndex(index)}
-        onMouseLeave={() => setHoveredIndex(null)}
-        onClick={() => setHoveredIndex(hoveredIndex === index ? null : index)}
-        onTouchStart={(e) => {
+        onPointerEnter={(e) => {
+          if (e.pointerType === "mouse") {
+            setHoveredIndex(index);
+          }
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === "mouse") {
+            setHoveredIndex(null);
+          }
+        }}
+        onClick={(e) => {
           e.stopPropagation();
           setHoveredIndex(hoveredIndex === index ? null : index);
         }}
