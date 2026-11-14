@@ -1,8 +1,11 @@
 "use client";
 
-import { memo } from "react";
+import { m, useSpring, useTransform } from "motion/react";
+import { memo, useEffect } from "react";
 import { arcPath } from "./arc-path";
 import { usePieHover, usePieStable } from "./pie-context";
+import { useEnterComplete } from "./use-enter-complete";
+import { useMountProgress } from "./use-mount-progress";
 
 // Calculate the translation offset for a slice to "pop out" along its radial axis
 function getSliceOffset(
@@ -10,12 +13,19 @@ function getSliceOffset(
   endAngle: number,
   distance: number
 ): { x: number; y: number } {
+  // Calculate the midpoint angle of the slice
   const midAngle = (startAngle + endAngle) / 2;
+  // In d3-shape, 0 radians is at 12 o'clock, angles increase clockwise
+  // So the outward direction is: x = sin(angle), y = -cos(angle)
   return {
     x: Math.sin(midAngle) * distance,
     y: -Math.cos(midAngle) * distance,
   };
 }
+
+// Every `m.path` below uses `initial={false}`: Motion can't read `opacity`
+// or `d` back from an SVG path, so without it the first frame animates from
+// `undefined` (console warning + an invalid `d="undefined"` attribute).
 
 /** Hover effect types */
 export type PieSliceHoverEffect = "translate" | "grow" | "none";
@@ -44,14 +54,270 @@ export interface PieSliceProps {
   className?: string;
 }
 
+interface AnimatedSliceTranslateProps {
+  index: number;
+  innerRadius: number;
+  outerRadius: number;
+  startAngle: number;
+  endAngle: number;
+  cornerRadius: number;
+  padAngle: number;
+  fill: string;
+  color: string;
+  isHovered: boolean;
+  isFaded: boolean;
+  animationKey: number;
+  showGlow: boolean;
+  hoverOffset: number;
+}
+
+function AnimatedSliceTranslate({
+  index,
+  innerRadius,
+  outerRadius,
+  startAngle,
+  endAngle,
+  cornerRadius,
+  padAngle,
+  fill,
+  color,
+  isHovered,
+  isFaded,
+  animationKey,
+  showGlow,
+  hoverOffset,
+}: AnimatedSliceTranslateProps) {
+  const {
+    enterTransition,
+    enterStaggerScale,
+    animationKey: pieAnimationKey,
+  } = usePieStable();
+  const animationDelay = (0.1 + index * 0.08) * enterStaggerScale;
+  const mountProgress = useMountProgress(
+    enterTransition,
+    animationDelay,
+    pieAnimationKey
+  );
+  const enterComplete = useEnterComplete(mountProgress);
+
+  const animatedPath = useTransform(mountProgress, (mount) => {
+    const currentEndAngle = startAngle + (endAngle - startAngle) * mount;
+    if (currentEndAngle <= startAngle + 0.01) {
+      return "";
+    }
+    return arcPath(
+      innerRadius,
+      outerRadius,
+      startAngle,
+      currentEndAngle,
+      cornerRadius,
+      padAngle
+    );
+  });
+
+  const offset = getSliceOffset(startAngle, endAngle, hoverOffset);
+  const glowColor = color;
+  const hitboxPath = arcPath(
+    innerRadius,
+    outerRadius,
+    startAngle,
+    endAngle,
+    cornerRadius,
+    padAngle
+  );
+
+  if (enterComplete) {
+    const shouldTranslate = isHovered;
+    return (
+      <m.path
+        animate={{
+          opacity: isFaded ? 0.4 : 1,
+          x: shouldTranslate ? offset.x : 0,
+          y: shouldTranslate ? offset.y : 0,
+        }}
+        d={hitboxPath}
+        fill={fill}
+        initial={false}
+        pointerEvents="none"
+        style={{
+          filter:
+            showGlow && isHovered
+              ? `drop-shadow(0 0 12px ${glowColor})`
+              : "none",
+        }}
+        transition={{
+          opacity: { duration: 0.15 },
+          x: { type: "spring", stiffness: 400, damping: 25 },
+          y: { type: "spring", stiffness: 400, damping: 25 },
+        }}
+      />
+    );
+  }
+
+  return (
+    <m.path
+      animate={{
+        opacity: isFaded ? 0.4 : 1,
+        x: isHovered ? offset.x : 0,
+        y: isHovered ? offset.y : 0,
+      }}
+      d={animatedPath}
+      fill={fill}
+      initial={false}
+      key={`slice-${animationKey}-${index}`}
+      pointerEvents="none"
+      style={{
+        filter:
+          showGlow && isHovered ? `drop-shadow(0 0 12px ${glowColor})` : "none",
+      }}
+      transition={{
+        opacity: { duration: 0.15 },
+        x: { type: "spring", stiffness: 400, damping: 25 },
+        y: { type: "spring", stiffness: 400, damping: 25 },
+      }}
+    />
+  );
+}
+
+interface AnimatedSliceGrowProps {
+  index: number;
+  innerRadius: number;
+  outerRadius: number;
+  startAngle: number;
+  endAngle: number;
+  cornerRadius: number;
+  padAngle: number;
+  fill: string;
+  color: string;
+  isHovered: boolean;
+  isFaded: boolean;
+  animationKey: number;
+  showGlow: boolean;
+  hoverOffset: number;
+}
+
+function AnimatedSliceGrow({
+  index,
+  innerRadius,
+  outerRadius,
+  startAngle,
+  endAngle,
+  cornerRadius,
+  padAngle,
+  fill,
+  color,
+  isHovered,
+  isFaded,
+  animationKey,
+  showGlow,
+  hoverOffset,
+}: AnimatedSliceGrowProps) {
+  const {
+    enterTransition,
+    enterStaggerScale,
+    animationKey: pieAnimationKey,
+  } = usePieStable();
+  const animationDelay = (0.1 + index * 0.08) * enterStaggerScale;
+  const mountProgress = useMountProgress(
+    enterTransition,
+    animationDelay,
+    pieAnimationKey
+  );
+  const enterComplete = useEnterComplete(mountProgress);
+
+  const growSpring = useSpring(outerRadius, {
+    stiffness: 400,
+    damping: 25,
+  });
+
+  useEffect(() => {
+    growSpring.set(isHovered ? outerRadius + hoverOffset : outerRadius);
+  }, [isHovered, hoverOffset, outerRadius, growSpring]);
+
+  const animatedPath = useTransform(
+    [mountProgress, growSpring],
+    ([mount, currentOuterRadius]) => {
+      const currentEndAngle =
+        startAngle + (endAngle - startAngle) * (mount as number);
+      if (currentEndAngle <= startAngle + 0.01) {
+        return "";
+      }
+      return arcPath(
+        innerRadius,
+        currentOuterRadius as number,
+        startAngle,
+        currentEndAngle,
+        cornerRadius,
+        padAngle
+      );
+    }
+  );
+
+  const glowColor = color;
+  const grownOuterRadius = isHovered ? outerRadius + hoverOffset : outerRadius;
+  const grownPath = arcPath(
+    innerRadius,
+    grownOuterRadius,
+    startAngle,
+    endAngle,
+    cornerRadius,
+    padAngle
+  );
+
+  if (enterComplete) {
+    return (
+      <m.path
+        animate={{
+          opacity: isFaded ? 0.4 : 1,
+          d: grownPath,
+        }}
+        d={grownPath}
+        fill={fill}
+        initial={false}
+        pointerEvents="none"
+        style={{
+          filter:
+            showGlow && isHovered
+              ? `drop-shadow(0 0 12px ${glowColor})`
+              : "none",
+        }}
+        transition={{
+          opacity: { duration: 0.15 },
+          d: { type: "spring", stiffness: 400, damping: 25 },
+        }}
+      />
+    );
+  }
+
+  return (
+    <m.path
+      animate={{
+        opacity: isFaded ? 0.4 : 1,
+      }}
+      d={animatedPath}
+      fill={fill}
+      initial={false}
+      key={`slice-${animationKey}-${index}`}
+      pointerEvents="none"
+      style={{
+        filter:
+          showGlow && isHovered ? `drop-shadow(0 0 12px ${glowColor})` : "none",
+      }}
+      transition={{
+        opacity: { duration: 0.15 },
+      }}
+    />
+  );
+}
+
 export const PieSlice = memo(function PieSlice({
   index,
   color: colorProp,
   fill: fillProp,
+  animate = true,
   showGlow = false,
   hoverEffect = "translate",
   hoverOffset: hoverOffsetProp,
-  className,
 }: PieSliceProps) {
   const {
     arcs,
@@ -59,6 +325,7 @@ export const PieSlice = memo(function PieSlice({
     outerRadius,
     cornerRadius,
     hoverOffset: contextHoverOffset,
+    animationKey,
     geometryScrubbing,
     scrubSlicePaths,
     getColor,
@@ -66,6 +333,7 @@ export const PieSlice = memo(function PieSlice({
   } = usePieStable();
   const { hoveredIndex, setHoveredIndex } = usePieHover();
 
+  // Use prop if provided, otherwise use context value
   const hoverOffset = hoverOffsetProp ?? contextHoverOffset;
 
   const arcData = arcs[index];
@@ -87,12 +355,14 @@ export const PieSlice = memo(function PieSlice({
   const isHovered = hoveredIndex === index;
   const isFaded = hoveredIndex !== null && hoveredIndex !== index;
 
+  // Calculate values for non-animated/static paths
   const offset = getSliceOffset(
     arcData.startAngle,
     arcData.endAngle,
-    hoverEffect === "none" ? 0 : hoverOffset
+    hoverOffset
   );
 
+  // Generate the static hitbox path (always uses base outer radius)
   const hitboxPath = arcPath(
     innerRadius,
     outerRadius,
@@ -102,62 +372,140 @@ export const PieSlice = memo(function PieSlice({
     arcData.padAngle
   );
 
-  const grownOuterRadius =
-    hoverEffect === "grow" && isHovered ? outerRadius + hoverOffset : outerRadius;
-  const visiblePath =
-    hoverEffect === "grow"
-      ? arcPath(
-          innerRadius,
-          grownOuterRadius,
-          arcData.startAngle,
-          arcData.endAngle,
-          cornerRadius,
-          arcData.padAngle
-        )
-      : hitboxPath;
+  // Generate the visible path for grow effect
+  const grownOuterRadius = isHovered ? outerRadius + hoverOffset : outerRadius;
+  const grownPath = arcPath(
+    innerRadius,
+    grownOuterRadius,
+    arcData.startAngle,
+    arcData.endAngle,
+    cornerRadius,
+    arcData.padAngle
+  );
 
-  const shouldTranslate = hoverEffect === "translate" && isHovered;
+  // Render animated slice based on effect type
+  const renderAnimatedSlice = () => {
+    if (hoverEffect === "grow") {
+      return (
+        <AnimatedSliceGrow
+          animationKey={animationKey}
+          color={color}
+          cornerRadius={cornerRadius}
+          endAngle={arcData.endAngle}
+          fill={fill}
+          hoverOffset={hoverOffset}
+          index={index}
+          innerRadius={innerRadius}
+          isFaded={isFaded}
+          isHovered={isHovered}
+          outerRadius={outerRadius}
+          padAngle={arcData.padAngle}
+          showGlow={showGlow}
+          startAngle={arcData.startAngle}
+        />
+      );
+    }
+
+    // Default: translate effect (also covers "none" with hoverOffset=0)
+    return (
+      <AnimatedSliceTranslate
+        animationKey={animationKey}
+        color={color}
+        cornerRadius={cornerRadius}
+        endAngle={arcData.endAngle}
+        fill={fill}
+        hoverOffset={hoverEffect === "none" ? 0 : hoverOffset}
+        index={index}
+        innerRadius={innerRadius}
+        isFaded={isFaded}
+        isHovered={isHovered}
+        outerRadius={outerRadius}
+        padAngle={arcData.padAngle}
+        showGlow={showGlow}
+        startAngle={arcData.startAngle}
+      />
+    );
+  };
+
+  // Render static (non-animated) slice
+  const renderStaticSlice = () => {
+    if (hoverEffect === "grow") {
+      return (
+        <m.path
+          animate={{
+            opacity: isFaded ? 0.4 : 1,
+            d: grownPath,
+          }}
+          d={hitboxPath}
+          fill={fill}
+          initial={false}
+          pointerEvents="none"
+          style={{
+            filter:
+              showGlow && isHovered ? `drop-shadow(0 0 12px ${color})` : "none",
+          }}
+          transition={{
+            opacity: { duration: 0.15 },
+            d: { type: "spring", stiffness: 400, damping: 25 },
+          }}
+        />
+      );
+    }
+
+    // Default: translate effect
+    const shouldTranslate = hoverEffect !== "none" && isHovered;
+    const translateX = shouldTranslate ? offset.x : 0;
+    const translateY = shouldTranslate ? offset.y : 0;
+
+    return (
+      <m.path
+        animate={{
+          opacity: isFaded ? 0.4 : 1,
+          x: translateX,
+          y: translateY,
+        }}
+        d={hitboxPath}
+        fill={fill}
+        initial={false}
+        pointerEvents="none"
+        style={{
+          filter:
+            showGlow && isHovered ? `drop-shadow(0 0 12px ${color})` : "none",
+        }}
+        transition={{
+          opacity: { duration: 0.15 },
+          x: { type: "spring", stiffness: 400, damping: 25 },
+          y: { type: "spring", stiffness: 400, damping: 25 },
+        }}
+      />
+    );
+  };
 
   return (
-    <g className={className} style={{ cursor: "pointer" }}>
-      {/* Interactive hitbox path — selects/toggles slice on click/tap */}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: SVG path used as interactive slice hitbox */}
+    <g style={{ cursor: "pointer" }}>
+      {/* Invisible hitbox - stays in place, handles hover/tap events */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: SVG path used as hover hitbox for visualization */}
       <path
         d={hitboxPath}
         fill="transparent"
-        role="button"
-        tabIndex={0}
-        aria-label={arcData.data.label}
-        aria-pressed={isHovered}
+        onPointerEnter={(e) => {
+          if (e.pointerType === "mouse") {
+            setHoveredIndex(index);
+          }
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === "mouse") {
+            setHoveredIndex(null);
+          }
+        }}
         onClick={(e) => {
           e.stopPropagation();
           setHoveredIndex(hoveredIndex === index ? null : index);
         }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            e.stopPropagation();
-            setHoveredIndex(hoveredIndex === index ? null : index);
-          }
-        }}
       />
 
-      {/* Visible slice with deterministic CSS transform & opacity transitions */}
-      <path
-        d={visiblePath}
-        fill={fill}
-        pointerEvents="none"
-        style={{
-          opacity: isFaded ? 0.32 : 1,
-          transform: shouldTranslate
-            ? `translate(${offset.x}px, ${offset.y}px)`
-            : "translate(0px, 0px)",
-          filter:
-            showGlow && isHovered ? `drop-shadow(0 0 12px ${color})` : "none",
-          transition:
-            "transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out",
-        }}
-      />
+      {/* Visible slice - animates based on hover effect, no pointer events */}
+      {animate ? renderAnimatedSlice() : renderStaticSlice()}
     </g>
   );
 });

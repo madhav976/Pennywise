@@ -14,6 +14,10 @@ import {
   PieChart,
   PieSlice,
   PieCenter,
+  Legend,
+  LegendItem,
+  LegendMarker,
+  LegendLabel,
   type ChartSelection,
 } from '@/components/ui/charts';
 import {
@@ -27,6 +31,7 @@ import { getCategoryMeta } from '@/lib/categories';
 import { formatCurrency } from '@/lib/money';
 import { PwIcon, PercentagePillBadge } from '@/components/ui/pw-icon';
 import { TrendingDown, TrendingUp } from 'lucide-react';
+import { useLegendItem } from '@/components/ui/charts/legend/legend-context';
 
 /**
  * Responsive aspect ratio helper for mobile chart containers:
@@ -669,9 +674,38 @@ export function deriveCategoryAnalyticsView({
 }
 
 /**
- * 3. Category Analytics — Interactive Bklit Pie Chart with Synchronized Breakdown
+ * Legend Item Details — displays formatted amount and percentage
+ */
+function CategoryLegendStats({
+  currency,
+  totalExpenses,
+}: {
+  currency: string;
+  totalExpenses: number;
+}) {
+  const { item, isHovered } = useLegendItem();
+  const pct = totalExpenses > 0 ? (item.value / totalExpenses) * 100 : 0;
+
+  return (
+    <div className="flex items-center gap-2 shrink-0">
+      <span className="text-xs font-semibold text-[#191B19] tabular-nums">
+        {formatCurrency(item.value, currency)}
+      </span>
+      <span
+        className={`text-[10px] font-semibold text-[#191B19] px-2 py-0.5 rounded-full tabular-nums ${
+          isHovered ? 'bg-[#DFFF52]' : 'bg-[#EBF0E9]'
+        }`}
+      >
+        {formatPct(pct)}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * 3. Category Analytics — Interactive Bklit Pie Chart with Synchronized Legend
  * Features:
- * - Single source of truth (`selectedCategory: string | null`) for slice, center, header, and list
+ * - Exact supplied PieChart & Legend JSX component structure
  * - Genuine "All" reset button that restores total spending and full doughnut state
  * - Independent "Show All Categories" / "Show Less" toggle revealing all 12 spending categories
  * - Context-sensitive "Filter by [Category]" action to inspect matching transactions
@@ -689,27 +723,27 @@ export function CategoryDonutChart({
   currency: string;
   onSelectCategoryFilter?: (category: string) => void;
 }) {
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
 
-  // Reset active category if month changes or selected category is no longer valid
+  // Reset active category if month or breakdown changes
   useEffect(() => {
-    setSelectedCategory(null);
-  }, [monthLabel]);
+    setHoveredIndex(null);
+  }, [monthLabel, breakdown.length]);
 
-  const view = useMemo(
+  const baseView = useMemo(
     () =>
       deriveCategoryAnalyticsView({
         breakdown,
         totalExpenses,
         monthLabel,
-        selectedCategory,
+        selectedCategory: null,
         isExpanded,
       }),
-    [breakdown, totalExpenses, monthLabel, selectedCategory, isExpanded]
+    [breakdown, totalExpenses, monthLabel, isExpanded]
   );
 
-  // Map active spending categories to Bklit pie slices
+  // Map real Supabase/Ledger breakdown to Bklit pie data
   const pieData = useMemo(() => {
     return breakdown
       .filter((item) => item.amount > 0)
@@ -720,35 +754,23 @@ export function CategoryDonutChart({
       }));
   }, [breakdown]);
 
-  const handleResetToAll = useCallback(() => {
-    setSelectedCategory(null);
-  }, []);
+  // Map visible categories (collapsed or expanded 12 categories) to Bklit legend items
+  const legendItems = useMemo(() => {
+    return baseView.visibleCategories.map((item, idx) => ({
+      label: item.category,
+      value: item.amount,
+      color: item.color || `var(--chart-slice-${(idx % 8) + 1})`,
+      maxValue: totalExpenses || 1,
+    }));
+  }, [baseView.visibleCategories, totalExpenses]);
 
-  const handleSliceChange = useCallback(
-    (index: number | null) => {
-      if (index === null) {
-        setSelectedCategory(null);
-        return;
-      }
-      const target = pieData[index];
-      if (!target) {
-        setSelectedCategory(null);
-        return;
-      }
-      setSelectedCategory((prev) =>
-        prev === target.label ? null : target.label
-      );
-    },
-    [pieData]
-  );
+  const activeCategory =
+    hoveredIndex !== null && baseView.visibleCategories[hoveredIndex]
+      ? baseView.visibleCategories[hoveredIndex]
+      : null;
 
-  const handleToggleCategoryRow = useCallback((categoryName: string) => {
-    setSelectedCategory((prev) =>
-      prev === categoryName ? null : categoryName
-    );
-  }, []);
-
-  const activeCategory = view.selectedCategoryItem;
+  // Aliased component per supplied code pattern
+  const LegendItemComponent = LegendItem;
 
   return (
     <div className="bg-white rounded-[28px] p-4 border border-[#E7EBE5] shadow-pw-card overflow-hidden">
@@ -763,30 +785,27 @@ export function CategoryDonutChart({
               Category Analytics
             </h3>
             <p className="text-[11px] text-[#777F77] truncate">
-              Tap any slice or category row to inspect
+              Tap any slice or legend item to inspect
             </p>
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            aria-pressed={view.isAllActive}
-            onClick={handleResetToAll}
-            className={`px-2.5 py-1 rounded-full text-[10px] font-semibold transition-all active:scale-95 ${
-              view.isAllActive
-                ? 'bg-[#191B19] text-white border border-[#191B19]'
-                : 'bg-[#F5F7F3] hover:bg-[#DFFF52] text-[#191B19] border border-[#CFD7CB] cursor-pointer'
-            }`}
-          >
-            All
-          </button>
           {activeCategory ? (
-            <PercentagePillBadge
-              percentage={Number(activeCategory.percentage.toFixed(1))}
-              variant="lime"
-            />
+            <>
+              <button
+                type="button"
+                onClick={() => setHoveredIndex(null)}
+                className="px-2.5 py-1 rounded-full bg-[#F5F7F3] hover:bg-[#EBF0E9] border border-[#E7EBE5] text-[10px] font-semibold text-[#191B19] transition-colors"
+              >
+                All
+              </button>
+              <PercentagePillBadge
+                percentage={Number(activeCategory.percentage.toFixed(1))}
+                variant="lime"
+              />
+            </>
           ) : (
-            <span className="text-[11px] font-semibold text-[#191B19] px-2.5 py-1 rounded-full bg-[#EBF0E9]">
+            <span className="text-xs font-semibold text-[#191B19] px-2.5 py-1 rounded-full bg-[#EBF0E9]">
               {pieData.length} {pieData.length === 1 ? 'Category' : 'Categories'}
             </span>
           )}
@@ -820,126 +839,98 @@ export function CategoryDonutChart({
             <div className="flex items-center justify-center py-2 rounded-2xl bg-[#F5F7F3]/70 border border-[#E7EBE5]/80">
               <PieChart
                 data={pieData}
-                hoveredIndex={view.selectedSliceIndex}
-                hoverOffset={6}
-                innerRadius={58}
-                onHoverChange={handleSliceChange}
-                size={188}
+                hoveredIndex={
+                  hoveredIndex !== null && hoveredIndex < pieData.length
+                    ? hoveredIndex
+                    : null
+                }
+                innerRadius={55}
+                onHoverChange={setHoveredIndex}
+                size={180}
               >
                 {pieData.map((_, i) => (
                   <PieSlice index={i} key={i} />
                 ))}
                 <PieCenter defaultLabel="Total Spent">
-                  {() => (
-                    <div
-                      onClick={() => {
-                        if (view.centerDisplay.isSelected) {
-                          handleResetToAll();
-                        }
-                      }}
-                      className={`flex flex-col items-center justify-center text-center px-2 select-none ${
-                        view.centerDisplay.isSelected
-                          ? 'cursor-pointer pointer-events-auto'
-                          : ''
-                      }`}
-                    >
-                      <span className="text-[9px] font-semibold text-[#777F77] uppercase tracking-wider leading-tight max-w-[104px] line-clamp-1">
-                        {view.centerDisplay.label}
-                      </span>
-                      <span className="text-sm font-bold text-[#191B19] tracking-tight mt-0.5 tabular-nums">
-                        {formatCurrency(view.centerDisplay.amount, currency, {
-                          compact: view.centerDisplay.amount >= 100000,
-                        })}
-                      </span>
-                      {view.centerDisplay.isSelected &&
-                      view.centerDisplay.percentage !== null ? (
-                        <span className="text-[10px] font-semibold text-[#191B19] bg-[#DFFF52] px-2 py-0.5 rounded-full mt-1 leading-none tabular-nums">
-                          {formatPct(view.centerDisplay.percentage)}
+                  {({ value, label, isHovered }) => {
+                    const displayLabel = activeCategory
+                      ? activeCategory.category
+                      : isHovered
+                      ? label
+                      : 'Total Spent';
+                    const displayValue = activeCategory
+                      ? activeCategory.amount
+                      : value;
+                    const showSelected = Boolean(activeCategory) || isHovered;
+
+                    return (
+                      <div
+                        onClick={() => {
+                          if (showSelected) setHoveredIndex(null);
+                        }}
+                        className={`flex flex-col items-center justify-center text-center px-2 select-none ${
+                          showSelected
+                            ? 'cursor-pointer pointer-events-auto'
+                            : ''
+                        }`}
+                      >
+                        <span className="text-[9px] font-semibold text-[#777F77] uppercase tracking-wider leading-tight max-w-[100px] line-clamp-1">
+                          {displayLabel}
                         </span>
-                      ) : (
-                        <span className="text-[9px] font-medium text-[#777F77] mt-0.5">
-                          {view.centerDisplay.sublabel}
+                        <span className="text-sm font-bold text-[#191B19] tracking-tight mt-0.5 tabular-nums">
+                          {formatCurrency(displayValue, currency, {
+                            compact: displayValue >= 100000,
+                          })}
                         </span>
-                      )}
-                    </div>
-                  )}
+                        {showSelected && totalExpenses > 0 ? (
+                          <span className="text-[10px] font-semibold text-[#191B19] bg-[#DFFF52] px-2 py-0.5 rounded-full mt-1 leading-none">
+                            {formatPct((displayValue / totalExpenses) * 100)}
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-medium text-[#777F77] mt-0.5">
+                            {monthLabel.split(' ')[0]}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  }}
                 </PieCenter>
               </PieChart>
             </div>
           )}
 
-          {/* Synchronized Category Breakdown List */}
-          <div
-            role="list"
-            aria-label="Spending categories breakdown"
+          {/* Interactive Bklit Legend */}
+          <Legend
+            hoveredIndex={hoveredIndex}
+            items={legendItems}
+            onHoverChange={setHoveredIndex}
             className={`w-full space-y-1.5 ${
               isExpanded
                 ? 'max-h-[248px] overflow-y-auto overscroll-contain pr-1'
                 : ''
             }`}
           >
-            {view.visibleCategories.map((item) => {
-              const isSelected = activeCategory?.category === item.category;
-              const isDimmed = activeCategory !== null && !isSelected;
+            <LegendItemComponent className="flex items-center justify-between px-3 py-2.5 rounded-2xl border border-transparent data-[hovered]:border-[#DFE7DC] data-[hovered]:bg-[#F5F7F3] transition-all hover:bg-[#F5F7F3]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <LegendMarker className="w-2.5 h-2.5 rounded-full shrink-0" />
+                <LegendLabel className="text-xs font-semibold text-[#191B19] truncate" />
+              </div>
+              <CategoryLegendStats
+                currency={currency}
+                totalExpenses={totalExpenses}
+              />
+            </LegendItemComponent>
+          </Legend>
 
-              return (
-                <button
-                  key={item.category}
-                  type="button"
-                  role="listitem"
-                  aria-pressed={isSelected}
-                  onClick={() => handleToggleCategoryRow(item.category)}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl border text-left transition-all ${
-                    isSelected
-                      ? 'bg-[#F5F7F3] border-[#191B19]/25 shadow-2xs'
-                      : 'border-transparent hover:bg-[#F5F7F3]/80'
-                  } ${isDimmed ? 'opacity-65 hover:opacity-100' : 'opacity-100'}`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: item.color }}
-                    />
-                    <span className="text-xs font-semibold text-[#191B19] truncate">
-                      {item.category}
-                    </span>
-                    {isExpanded && item.count > 0 && (
-                      <span className="text-[10px] font-medium text-[#777F77] shrink-0">
-                        ({item.count})
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs font-semibold text-[#191B19] tabular-nums">
-                      {formatCurrency(item.amount, currency)}
-                    </span>
-                    <span
-                      className={`text-[10px] font-semibold text-[#191B19] px-2 py-0.5 rounded-full tabular-nums ${
-                        isSelected ? 'bg-[#DFFF52]' : 'bg-[#EBF0E9]'
-                      }`}
-                    >
-                      {formatPct(item.percentage)}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Independent Bottom Controls: Expand/Collapse All 12 Categories + Filter by Selected Category */}
+          {/* Bottom Controls: Show All Categories / Show Less + Filter by [Category] */}
           <div className="flex items-center justify-between gap-2 pt-1">
             <button
               type="button"
-              aria-expanded={isExpanded}
               onClick={() => setIsExpanded((prev) => !prev)}
               className="px-3 py-1.5 rounded-full bg-[#F5F7F3] hover:bg-[#EBF0E9] border border-[#E7EBE5] text-[#191B19] text-[11px] font-semibold transition-colors"
             >
-              {isExpanded
-                ? 'Show Less'
-                : `Show All Categories`}
+              {isExpanded ? 'Show Less' : 'Show All Categories'}
             </button>
-
             {activeCategory && onSelectCategoryFilter && (
               <button
                 type="button"
