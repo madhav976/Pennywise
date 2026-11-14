@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { usePennywise } from '@/context/pennywise-context';
 import {
   AccountTransfer,
@@ -71,6 +71,13 @@ export function TransactionsScreen() {
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [selectedTransfer, setSelectedTransfer] =
     useState<AccountTransfer | null>(null);
+
+  // Ensure navigating via "Filter by [Category]" always shows the filtered transaction list
+  useEffect(() => {
+    if (transactionFilters.category !== 'all') {
+      setSubTab('history');
+    }
+  }, [transactionFilters.category]);
 
   // Month navigation helper
   function shiftMonth(delta: number) {
@@ -532,15 +539,23 @@ export function TransactionsScreen() {
                 <h3 className="text-sm font-semibold text-[#191B19]">
                   {transactions.length === 0 && transfers.length === 0
                     ? 'No transactions recorded yet'
+                    : transactionFilters.category !== 'all'
+                    ? `No ${transactionFilters.category} transactions found`
                     : 'No records match your filters'}
                 </h3>
                 <p className="text-xs text-[#777F77] mt-1 max-w-[250px] mx-auto">
                   {transactions.length === 0 && transfers.length === 0
                     ? 'Scan a receipt with AI or add an expense manually to start tracking your spending.'
+                    : transactionFilters.category !== 'all'
+                    ? `There are no ${transactionFilters.category} transactions recorded${
+                        transactionFilters.month !== 'all'
+                          ? ` in ${formatMonthLabel(transactionFilters.month, true)}`
+                          : ''
+                      }.`
                     : 'Try clearing one of the active filters above.'}
                 </p>
               </div>
-              {transactions.length === 0 && transfers.length === 0 && (
+              {transactions.length === 0 && transfers.length === 0 ? (
                 <div className="flex items-center justify-center gap-2 pt-1">
                   <button
                     type="button"
@@ -557,6 +572,23 @@ export function TransactionsScreen() {
                     Add Manually
                   </button>
                 </div>
+              ) : (
+                transactionFilters.category !== 'all' && (
+                  <div className="flex items-center justify-center pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTransactionFilters((prev) => ({
+                          ...prev,
+                          category: 'all',
+                        }))
+                      }
+                      className="px-4 py-2 rounded-full bg-[#191B19] text-white text-xs font-semibold"
+                    >
+                      Show All Categories
+                    </button>
+                  </div>
+                )
               )}
             </div>
           ) : (

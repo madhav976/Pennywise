@@ -16,26 +16,25 @@ export function LegendItem({ className = "", children }: LegendItemProps) {
   const { index, isHovered } = useLegendItem();
 
   return (
-    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: Legend item hover interaction
-    // biome-ignore lint/a11y/noStaticElementInteractions: Legend item hover interaction
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: Legend item selection interaction
+    // biome-ignore lint/a11y/noStaticElementInteractions: Legend item selection interaction
     <div
+      role="button"
+      tabIndex={0}
+      aria-pressed={isHovered}
       className={cn(
         "cursor-pointer rounded-lg px-2 py-1.5 transition-all duration-150 ease-out",
         isHovered && "bg-legend-muted",
         className
       )}
       data-hovered={isHovered ? "" : undefined}
-      onPointerEnter={(e) => {
-        if (e.pointerType === "mouse") {
-          setHoveredIndex(index);
-        }
-      }}
-      onPointerLeave={(e) => {
-        if (e.pointerType === "mouse") {
-          setHoveredIndex(null);
-        }
-      }}
       onClick={() => setHoveredIndex(isHovered ? null : index)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          setHoveredIndex(isHovered ? null : index);
+        }
+      }}
     >
       {children}
     </div>

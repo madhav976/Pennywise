@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { formatCurrency } from '@/lib/money';
-import { DailySpendingPoint, CategoryBreakdownItem } from '@/types/pennywise';
+import { formatCurrency, computeMonthlyAnalytics } from '@/lib/money';
+import {
+  DailySpendingPoint,
+  CategoryBreakdownItem,
+  EXPENSE_CATEGORIES,
+  Transaction,
+  Account,
+} from '@/types/pennywise';
+import { deriveCategoryAnalyticsView } from '@/components/charts/pennywise-charts';
 
 describe('Bklit UI Chart Integration & Mobile Responsive Aspect Ratio', () => {
   const viewports = [
@@ -182,6 +189,280 @@ describe('Bklit UI Chart Integration & Mobile Responsive Aspect Ratio', () => {
     const formattedTotal = formatCurrency(totalExpenses, 'INR');
     expect(formattedTotal).toContain('₹');
     expect(formattedTotal).toContain('17,000');
+  });
+
+  describe('Category Analytics Selection, All Reset, Show All Categories, and Filter Interactions', () => {
+    const screenshotBreakdown: CategoryBreakdownItem[] = [
+      {
+        category: 'Travel',
+        amount: 4342,
+        percentage: 64.2,
+        count: 1,
+        color: '#3B8276',
+        icon: 'Plane',
+      },
+      {
+        category: 'Entertainment',
+        amount: 2424,
+        percentage: 35.8,
+        count: 1,
+        color: '#8B9D83',
+        icon: 'Film',
+      },
+    ];
+    const screenshotTotal = 6766;
+
+    it('1-5. selects a category (Travel), updates center & slice state, and genuinely resets to All when All is pressed', () => {
+      // Initial default "All" state
+      const initialView = deriveCategoryAnalyticsView({
+        breakdown: screenshotBreakdown,
+        totalExpenses: screenshotTotal,
+        monthLabel: 'November 2026',
+        selectedCategory: null,
+        isExpanded: false,
+      });
+
+      expect(initialView.isAllActive).toBe(true);
+      expect(initialView.selectedCategoryItem).toBeNull();
+      expect(initialView.selectedSliceIndex).toBeNull();
+      expect(initialView.centerDisplay).toEqual({
+        label: 'Total Spent',
+        amount: 6766,
+        percentage: null,
+        sublabel: 'November',
+        isSelected: false,
+      });
+      expect(initialView.visibleCategories).toHaveLength(2);
+
+      // Select "Travel" (via slice click or category row click)
+      const travelSelectedView = deriveCategoryAnalyticsView({
+        breakdown: screenshotBreakdown,
+        totalExpenses: screenshotTotal,
+        monthLabel: 'November 2026',
+        selectedCategory: 'Travel',
+        isExpanded: false,
+      });
+
+      expect(travelSelectedView.isAllActive).toBe(false);
+      expect(travelSelectedView.selectedSliceIndex).toBe(0);
+      expect(travelSelectedView.selectedCategoryItem?.category).toBe('Travel');
+      expect(travelSelectedView.centerDisplay).toEqual({
+        label: 'Travel',
+        amount: 4342,
+        percentage: 64.2,
+        sublabel: '1 expense',
+        isSelected: true,
+      });
+
+      // Press "All" -> selectedCategory resets to null
+      const resetAllView = deriveCategoryAnalyticsView({
+        breakdown: screenshotBreakdown,
+        totalExpenses: screenshotTotal,
+        monthLabel: 'November 2026',
+        selectedCategory: null,
+        isExpanded: false,
+      });
+
+      expect(resetAllView.isAllActive).toBe(true);
+      expect(resetAllView.selectedCategoryItem).toBeNull();
+      expect(resetAllView.selectedSliceIndex).toBeNull();
+      expect(resetAllView.centerDisplay).toEqual({
+        label: 'Total Spent',
+        amount: 6766,
+        percentage: null,
+        sublabel: 'November',
+        isSelected: false,
+      });
+      expect(resetAllView.visibleCategories.map((c) => c.category)).toEqual([
+        'Travel',
+        'Entertainment',
+      ]);
+    });
+
+    it('6. selects another category (Entertainment) and resets via All deterministically', () => {
+      const entertainmentSelected = deriveCategoryAnalyticsView({
+        breakdown: screenshotBreakdown,
+        totalExpenses: screenshotTotal,
+        monthLabel: 'November 2026',
+        selectedCategory: 'Entertainment',
+        isExpanded: false,
+      });
+
+      expect(entertainmentSelected.isAllActive).toBe(false);
+      expect(entertainmentSelected.selectedSliceIndex).toBe(1);
+      expect(entertainmentSelected.centerDisplay.label).toBe('Entertainment');
+      expect(entertainmentSelected.centerDisplay.amount).toBe(2424);
+      expect(entertainmentSelected.centerDisplay.percentage).toBe(35.8);
+
+      const afterAllReset = deriveCategoryAnalyticsView({
+        breakdown: screenshotBreakdown,
+        totalExpenses: screenshotTotal,
+        monthLabel: 'November 2026',
+        selectedCategory: null,
+        isExpanded: false,
+      });
+
+      expect(afterAllReset.isAllActive).toBe(true);
+      expect(afterAllReset.selectedSliceIndex).toBeNull();
+      expect(afterAllReset.centerDisplay.label).toBe('Total Spent');
+      expect(afterAllReset.centerDisplay.amount).toBe(6766);
+    });
+
+    it('7-9. Show All Categories expands all 12 spending categories and Show Less collapses without resetting selection', () => {
+      // Expand while "Travel" is selected
+      const expandedWithSelection = deriveCategoryAnalyticsView({
+        breakdown: screenshotBreakdown,
+        totalExpenses: screenshotTotal,
+        monthLabel: 'November 2026',
+        selectedCategory: 'Travel',
+        isExpanded: true,
+      });
+
+      expect(expandedWithSelection.visibleCategories).toHaveLength(
+        EXPENSE_CATEGORIES.length
+      );
+      expect(expandedWithSelection.visibleCategories[0].category).toBe('Travel');
+      expect(expandedWithSelection.visibleCategories[0].amount).toBe(4342);
+      expect(expandedWithSelection.visibleCategories[1].category).toBe(
+        'Entertainment'
+      );
+      expect(expandedWithSelection.visibleCategories[1].amount).toBe(2424);
+
+      // Remaining 10 categories have ₹0 and 0%
+      const zeroCats = expandedWithSelection.visibleCategories.slice(2);
+      expect(zeroCats).toHaveLength(EXPENSE_CATEGORIES.length - 2);
+      for (const zc of zeroCats) {
+        expect(zc.amount).toBe(0);
+        expect(zc.percentage).toBe(0);
+      }
+
+      // Collapse ("Show Less") preserves selectedCategory ("Travel")
+      const collapsedWithSelection = deriveCategoryAnalyticsView({
+        breakdown: screenshotBreakdown,
+        totalExpenses: screenshotTotal,
+        monthLabel: 'November 2026',
+        selectedCategory: 'Travel',
+        isExpanded: false,
+      });
+
+      expect(collapsedWithSelection.selectedCategoryItem?.category).toBe(
+        'Travel'
+      );
+      expect(collapsedWithSelection.visibleCategories).toHaveLength(2);
+    });
+
+    it('10-14. handles single category, zero total spending, and excludes income & transfers from category analytics', () => {
+      // Single category (100%)
+      const singleBreakdown: CategoryBreakdownItem[] = [
+        {
+          category: 'Groceries',
+          amount: 1500,
+          percentage: 100,
+          count: 2,
+          color: '#6BA353',
+          icon: 'ShoppingBasket',
+        },
+      ];
+      const singleView = deriveCategoryAnalyticsView({
+        breakdown: singleBreakdown,
+        totalExpenses: 1500,
+        monthLabel: 'November 2026',
+        selectedCategory: 'Groceries',
+        isExpanded: false,
+      });
+      expect(singleView.centerDisplay.percentage).toBe(100);
+      expect(singleView.selectedSliceIndex).toBe(0);
+
+      // Zero total spending (safe division by zero)
+      const zeroView = deriveCategoryAnalyticsView({
+        breakdown: [],
+        totalExpenses: 0,
+        monthLabel: 'November 2026',
+        selectedCategory: null,
+        isExpanded: true,
+      });
+      expect(zeroView.centerDisplay.amount).toBe(0);
+      expect(zeroView.centerDisplay.percentage).toBeNull();
+      expect(zeroView.visibleCategories).toHaveLength(EXPENSE_CATEGORIES.length);
+      expect(
+        zeroView.visibleCategories.every(
+          (c) => c.amount === 0 && c.percentage === 0
+        )
+      ).toBe(true);
+
+      // Verify calculateMonthlyAnalytics excludes income transactions from categoryBreakdown
+      const accounts: Account[] = [
+        {
+          id: 'acc-1',
+          userId: 'u-1',
+          name: 'Salary Account',
+          accountType: 'salary',
+          openingBalance: 50000,
+          currentBalance: 93234,
+          icon: 'Landmark',
+          createdAt: '2026-11-01T00:00:00Z',
+          updatedAt: '2026-11-01T00:00:00Z',
+        },
+      ];
+      const transactions: Transaction[] = [
+        {
+          id: 'tx-exp-1',
+          userId: 'u-1',
+          accountId: 'acc-1',
+          title: 'Flight Ticket',
+          amount: 4342,
+          transactionType: 'expense',
+          category: 'Travel',
+          transactionDate: '2026-11-10',
+          createdAt: '2026-11-10T10:00:00Z',
+          updatedAt: '2026-11-10T10:00:00Z',
+        },
+        {
+          id: 'tx-exp-2',
+          userId: 'u-1',
+          accountId: 'acc-1',
+          title: 'Concert',
+          amount: 2424,
+          transactionType: 'expense',
+          category: 'Entertainment',
+          transactionDate: '2026-11-12',
+          createdAt: '2026-11-12T10:00:00Z',
+          updatedAt: '2026-11-12T10:00:00Z',
+        },
+        {
+          id: 'tx-inc-1',
+          userId: 'u-1',
+          accountId: 'acc-1',
+          title: 'Monthly Salary',
+          amount: 50000,
+          transactionType: 'income',
+          category: 'Salary',
+          transactionDate: '2026-11-01',
+          createdAt: '2026-11-01T09:00:00Z',
+          updatedAt: '2026-11-01T09:00:00Z',
+        },
+      ];
+
+      const summary = computeMonthlyAnalytics(
+        '2026-11',
+        accounts,
+        transactions,
+        []
+      );
+      expect(summary.totalExpenses).toBe(6766);
+      expect(summary.totalIncome).toBe(50000);
+      expect(summary.categoryBreakdown).toHaveLength(2);
+      expect(summary.categoryBreakdown[0].category).toBe('Travel');
+      expect(summary.categoryBreakdown[0].amount).toBe(4342);
+      expect(
+        Number(summary.categoryBreakdown[0].percentage.toFixed(1))
+      ).toBe(64.2);
+      expect(summary.categoryBreakdown[1].category).toBe('Entertainment');
+      expect(summary.categoryBreakdown[1].amount).toBe(2424);
+      expect(
+        Number(summary.categoryBreakdown[1].percentage.toFixed(1))
+      ).toBe(35.8);
+    });
   });
 });
 
