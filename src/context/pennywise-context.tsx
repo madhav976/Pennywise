@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import {
   Account,
+  AccountTransfer,
   AccountType,
   ExpenseCategoryName,
   GoalContribution,
@@ -31,6 +32,7 @@ import {
   getPeriodKeyForDate,
   roundMoney,
   synchronizeBalances,
+  validateTransferInput,
 } from '@/lib/money';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import {
@@ -51,6 +53,7 @@ export interface ToastMessage {
 interface LedgerState {
   accounts: Account[];
   transactions: Transaction[];
+  transfers: AccountTransfer[];
   receipts: ReceiptRecord[];
   goals: SavingsGoal[];
   contributions: GoalContribution[];
@@ -68,6 +71,7 @@ interface PennywiseContextValue {
   setSelectedMonth: (month: string) => void;
   accounts: Account[];
   transactions: Transaction[];
+  transfers: AccountTransfer[];
   receipts: ReceiptRecord[];
   goals: SavingsGoal[];
   contributions: GoalContribution[];
@@ -137,6 +141,15 @@ interface PennywiseContextValue {
     }
   ) => Promise<{ ok: boolean; error?: string }>;
   deleteAccount: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  transferBetweenAccounts: (input: {
+    sourceAccountId: string;
+    destinationAccountId: string;
+    amount: number;
+    transferDate: string;
+    description?: string;
+    idempotencyKey?: string;
+  }) => Promise<{ ok: boolean; error?: string; transfer?: AccountTransfer }>;
+  reverseTransfer: (transferId: string) => Promise<{ ok: boolean; error?: string }>;
 
   // Module 1 & 2: Transactions & Receipts
   isReceiptHashDuplicate: (hash: string) => boolean;
@@ -250,6 +263,7 @@ function getCurrentMonthKey(): string {
 const EMPTY_LEDGER: LedgerState = {
   accounts: [],
   transactions: [],
+  transfers: [],
   receipts: [],
   goals: [],
   contributions: [],
@@ -411,16 +425,19 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   }, [activeTab]);
 
   const persistLedger = useCallback((userId: string, nextLedger: LedgerState) => {
+    const transfersList = nextLedger.transfers || [];
     const synced = synchronizeBalances(
       nextLedger.accounts,
       nextLedger.transactions,
       nextLedger.goals,
-      nextLedger.contributions
+      nextLedger.contributions,
+      transfersList
     );
     const finalState: LedgerState = {
       ...nextLedger,
       accounts: synced.accounts,
       goals: synced.goals,
+      transfers: transfersList,
     };
     setLedger(finalState);
     if (typeof window !== 'undefined') {
@@ -464,6 +481,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
                 persistLedger(parsedUser.id, {
                   accounts: parsedLedger.accounts || [],
                   transactions: parsedLedger.transactions || [],
+                  transfers: parsedLedger.transfers || [],
                   receipts: parsedLedger.receipts || [],
                   goals: parsedLedger.goals || [],
                   contributions: parsedLedger.contributions || [],
@@ -965,7 +983,12 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
     async (id: string) => {
       if (!user) return { ok: false, error: 'Not signed in.' };
 
-      const safety = canSafelyDeleteAccount(id, ledger.transactions, ledger.contributions);
+      const safety = canSafelyDeleteAccount(
+        id,
+        ledger.transactions,
+        ledger.contributions,
+        ledger.transfers
+      );
       if (!safety.allowed) {
         showToast('error', 'Cannot delete account', safety.reason);
         return { ok: false, error: safety.reason };
@@ -1000,6 +1023,121 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
         return { ok: true };
       } catch (err: any) {
         const msg = err.message || 'Error deleting account';
+        showToast('error', msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [user, ledger, persistLedger, showToast]
+  );
+
+  const transferBetweenAccounts = useCallback(
+    async (input: {
+      sourceAccountId: string;
+      destinationAccountId: string;
+      amount: number;
+      transferDate: string;
+      description?: string;
+      idempotencyKey?: string;
+    }) => {
+      if (!user) return { ok: false, error: 'Please sign in first.' };
+
+      const validation = validateTransferInput({
+        userId: user.id,
+        sourceAccountId: input.sourceAccountId,
+        destinationAccountId: input.destinationAccountId,
+        amount: input.amount,
+        transferDate: input.transferDate,
+        accounts: ledger.accounts,
+        defaultCurrency: user.currency || 'INR',
+      });
+
+      if (!validation.valid) {
+        return { ok: false, error: validation.error };
+      }
+
+      const sourceAcc = ledger.accounts.find((a) => a.id === input.sourceAccountId)!;
+      const destAcc = ledger.accounts.find((a) => a.id === input.destinationAccountId)!;
+      const cleanAmount = roundMoney(input.amount);
+
+      try {
+        const res = await fetch('/api/transfers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sourceAccountId: input.sourceAccountId,
+            destinationAccountId: input.destinationAccountId,
+            amount: cleanAmount,
+            transferDate: input.transferDate,
+            description: input.description?.trim() || undefined,
+            currency: user.currency || 'INR',
+            idempotencyKey: input.idempotencyKey,
+          }),
+        });
+
+        const json = await res.json();
+        if (!res.ok || !json.success) {
+          const err = json.error || 'Failed to execute account transfer';
+          showToast('error', err);
+          return { ok: false, error: err };
+        }
+
+        const newTransfer: AccountTransfer = json.data;
+        const alreadyExists = ledger.transfers.some((t) => t.id === newTransfer.id);
+        const nextTransfers = alreadyExists
+          ? ledger.transfers
+          : [newTransfer, ...ledger.transfers].sort(
+              (a, b) =>
+                b.transferDate.localeCompare(a.transferDate) ||
+                b.createdAt.localeCompare(a.createdAt)
+            );
+
+        persistLedger(user.id, {
+          ...ledger,
+          transfers: nextTransfers,
+        });
+
+        showToast(
+          'success',
+          'Transfer completed',
+          `${sourceAcc.name} → ${destAcc.name}`
+        );
+        return { ok: true, transfer: newTransfer };
+      } catch (err: any) {
+        const msg = err.message || 'Network error executing transfer';
+        showToast('error', msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [user, ledger, persistLedger, showToast]
+  );
+
+  const reverseTransfer = useCallback(
+    async (transferId: string) => {
+      if (!user) return { ok: false, error: 'Not signed in.' };
+      const target = ledger.transfers.find((t) => t.id === transferId);
+      if (!target) return { ok: false, error: 'Transfer record not found.' };
+
+      try {
+        const res = await fetch(`/api/transfers/${transferId}`, {
+          method: 'DELETE',
+        });
+
+        const json = await res.json();
+        if (!res.ok || !json.success) {
+          const err = json.error || 'Failed to reverse transfer';
+          showToast('error', err);
+          return { ok: false, error: err };
+        }
+
+        persistLedger(user.id, {
+          ...ledger,
+          transfers: ledger.transfers.filter((t) => t.id !== transferId),
+        });
+
+        showToast('info', 'Transfer reversed & account balances restored');
+        return { ok: true };
+      } catch (err: any) {
+        const msg = err.message || 'Error reversing transfer';
         showToast('error', msg);
         return { ok: false, error: msg };
       }
@@ -1712,7 +1850,8 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
           workingAccounts,
           ledger.transactions,
           workingGoals,
-          workingContributions
+          workingContributions,
+          ledger.transfers
         );
         workingAccounts = synced.accounts;
         workingGoals = synced.goals;
@@ -1805,6 +1944,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       setSelectedMonth,
       accounts: ledger.accounts,
       transactions: ledger.transactions,
+      transfers: ledger.transfers,
       receipts: ledger.receipts,
       goals: ledger.goals,
       contributions: ledger.contributions,
@@ -1830,6 +1970,8 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       createAccount,
       updateAccount,
       deleteAccount,
+      transferBetweenAccounts,
+      reverseTransfer,
       isReceiptHashDuplicate,
       addTransaction,
       updateTransaction,
@@ -1871,6 +2013,8 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       createAccount,
       updateAccount,
       deleteAccount,
+      transferBetweenAccounts,
+      reverseTransfer,
       isReceiptHashDuplicate,
       addTransaction,
       updateTransaction,

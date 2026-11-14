@@ -63,7 +63,41 @@ export interface Account {
   openingBalance: number;
   currentBalance: number;
   monthlyIncome?: number;
+  currency?: string;
   icon: string;
+  description?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AccountTransfer {
+  id: string;
+  userId: string;
+  sourceAccountId: string;
+  destinationAccountId: string;
+  amount: number;
+  currency: string;
+  transferDate: string; // YYYY-MM-DD
+  description?: string;
+  idempotencyKey?: string;
+  status: 'completed' | 'reversed';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AccountTransferLedgerEntry {
+  id: string;
+  transferId: string;
+  userId: string;
+  accountId: string;
+  counterpartyAccountId: string;
+  counterpartyAccountName: string;
+  direction: 'out' | 'in';
+  title: 'Transfer Out' | 'Transfer In';
+  subtitle: string;
+  amount: number;
+  currency: string;
+  transferDate: string; // YYYY-MM-DD
   description?: string;
   createdAt: string;
   updatedAt: string;

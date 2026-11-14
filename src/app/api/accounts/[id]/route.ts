@@ -113,6 +113,7 @@ export async function PUT(
         accountType: updated.account_type,
         openingBalance: Number(updated.opening_balance),
         currentBalance: balance,
+        currency: updated.currency || undefined,
         monthlyIncome: monthlyIncome !== undefined && monthlyIncome > 0 ? roundMoney(monthlyIncome) : undefined,
         icon: updated.icon,
         description: updated.description || undefined,
@@ -174,6 +175,24 @@ export async function DELETE(
         {
           success: false,
           error: `Cannot delete account: it is linked to ${contribCount} savings goal contribution(s).`,
+        },
+        { status: 400 }
+      );
+    }
+
+    // Check account transfers referencing this account
+    const { count: transferCount } = await supabase
+      .from('account_transfers')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', user.id)
+      .eq('status', 'completed')
+      .or(`source_account_id.eq.${id},destination_account_id.eq.${id}`);
+
+    if (transferCount && transferCount > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Cannot delete account: it has ${transferCount} associated money transfer(s). Reverse them first to preserve ledger integrity.`,
         },
         { status: 400 }
       );

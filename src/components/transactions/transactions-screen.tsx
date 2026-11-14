@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { usePennywise } from '@/context/pennywise-context';
 import {
+  AccountTransfer,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   Transaction,
@@ -15,8 +16,12 @@ import {
   PreviousMonthComparisonChart,
 } from '@/components/charts/pennywise-charts';
 import { TransactionDetailSheet } from './transaction-detail-sheet';
+import { TransferDetailSheet } from '@/components/accounts/transfer-money-sheet';
 import { CardListSkeleton, ChartCardSkeleton, PwIcon } from '@/components/ui/pw-icon';
 import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -26,12 +31,33 @@ import {
   X,
 } from 'lucide-react';
 
+type ChronologicalHistoryItem =
+  | {
+      kind: 'transaction';
+      id: string;
+      date: string;
+      createdAt: string;
+      transaction: Transaction;
+    }
+  | {
+      kind: 'transfer';
+      id: string;
+      date: string;
+      createdAt: string;
+      transfer: AccountTransfer;
+      direction: 'in' | 'out' | 'internal';
+      signedAmount: number;
+      title: string;
+      subtitle: string;
+    };
+
 export function TransactionsScreen() {
   const {
     user,
     isDataLoading,
     accounts,
     transactions,
+    transfers,
     selectedMonth,
     setSelectedMonth,
     monthlyAnalytics,
@@ -43,6 +69,8 @@ export function TransactionsScreen() {
   const currency = user?.currency || 'INR';
   const [subTab, setSubTab] = useState<'history' | 'analytics'>('history');
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
+  const [selectedTransfer, setSelectedTransfer] =
+    useState<AccountTransfer | null>(null);
 
   // Month navigation helper
   function shiftMonth(delta: number) {
@@ -55,7 +83,7 @@ export function TransactionsScreen() {
     }
   }
 
-  // Distinct available months from transactions + current selectedMonth
+  // Distinct available months from transactions + transfers + current selectedMonth
   const availableMonths = useMemo(() => {
     const set = new Set<string>([
       new Date().toISOString().slice(0, 7),
@@ -64,43 +92,146 @@ export function TransactionsScreen() {
     for (const tx of transactions) {
       set.add(tx.transactionDate.slice(0, 7));
     }
-    return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [transactions, selectedMonth]);
-
-  // Filtered chronological transactions
-  const filteredTransactions = useMemo(() => {
-    return transactions.filter((tx) => {
-      if (
-        transactionFilters.month !== 'all' &&
-        tx.transactionDate.slice(0, 7) !== transactionFilters.month
-      ) {
-        return false;
+    for (const trf of transfers) {
+      if (trf.status === 'completed') {
+        set.add(trf.transferDate.slice(0, 7));
       }
-      if (transactionFilters.category !== 'all') {
-        const isLegacyRefundMatch =
-          transactionFilters.category === 'Refund' &&
-          (tx.category === 'Refund / Cashback' ||
-            tx.category === 'Refund / Cash Deposit');
-        if (tx.category !== transactionFilters.category && !isLegacyRefundMatch) {
-          return false;
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [transactions, transfers, selectedMonth]);
+
+  // Unified chronological history (Transactions + Account Transfers)
+  const filteredHistoryItems = useMemo<ChronologicalHistoryItem[]>(() => {
+    const items: ChronologicalHistoryItem[] = [];
+    const accountMap = new Map(accounts.map((a) => [a.id, a]));
+    const searchQ = transactionFilters.search.trim().toLowerCase();
+
+    // 1. Include standard income/expense transactions (unless filtering exclusively for Transfers)
+    if (transactionFilters.category !== 'Transfer') {
+      for (const tx of transactions) {
+        if (
+          transactionFilters.month !== 'all' &&
+          tx.transactionDate.slice(0, 7) !== transactionFilters.month
+        ) {
+          continue;
+        }
+        if (transactionFilters.category !== 'all') {
+          const isLegacyRefundMatch =
+            transactionFilters.category === 'Refund' &&
+            (tx.category === 'Refund / Cashback' ||
+              tx.category === 'Refund / Cash Deposit');
+          if (tx.category !== transactionFilters.category && !isLegacyRefundMatch) {
+            continue;
+          }
+        }
+        if (
+          transactionFilters.accountId !== 'all' &&
+          tx.accountId !== transactionFilters.accountId
+        ) {
+          continue;
+        }
+        if (searchQ) {
+          const matchTitle = tx.title.toLowerCase().includes(searchQ);
+          const matchCat = tx.category.toLowerCase().includes(searchQ);
+          const matchNotes = (tx.notes || '').toLowerCase().includes(searchQ);
+          if (!matchTitle && !matchCat && !matchNotes) continue;
+        }
+        items.push({
+          kind: 'transaction',
+          id: tx.id,
+          date: tx.transactionDate,
+          createdAt: tx.createdAt,
+          transaction: tx,
+        });
+      }
+    }
+
+    // 2. Include completed Account Transfers when category is 'all' or 'Transfer'
+    if (
+      transactionFilters.category === 'all' ||
+      transactionFilters.category === 'Transfer'
+    ) {
+      for (const trf of transfers) {
+        if (trf.status !== 'completed') continue;
+        if (
+          transactionFilters.month !== 'all' &&
+          trf.transferDate.slice(0, 7) !== transactionFilters.month
+        ) {
+          continue;
+        }
+
+        const fromAcc = accountMap.get(trf.sourceAccountId);
+        const toAcc = accountMap.get(trf.destinationAccountId);
+        const fromName = fromAcc?.name || 'Source Account';
+        const toName = toAcc?.name || 'Destination Account';
+
+        if (transactionFilters.accountId !== 'all') {
+          const filteredAccId = transactionFilters.accountId;
+          if (
+            trf.sourceAccountId !== filteredAccId &&
+            trf.destinationAccountId !== filteredAccId
+          ) {
+            continue;
+          }
+
+          const isOutgoing = trf.sourceAccountId === filteredAccId;
+          const direction = isOutgoing ? 'out' : 'in';
+          const title = isOutgoing
+            ? `Transfer Out · To ${toName}`
+            : `Transfer In · From ${fromName}`;
+          const subtitle = `Account Transfer · ${
+            isOutgoing ? fromName : toName
+          }${trf.description ? ` · ${trf.description}` : ''}`;
+
+          if (searchQ) {
+            const haystack =
+              `${title} ${subtitle} ${trf.description || ''} transfer`.toLowerCase();
+            if (!haystack.includes(searchQ)) continue;
+          }
+
+          items.push({
+            kind: 'transfer',
+            id: `${trf.id}-${direction}`,
+            date: trf.transferDate,
+            createdAt: trf.createdAt,
+            transfer: trf,
+            direction,
+            signedAmount: isOutgoing ? -trf.amount : trf.amount,
+            title,
+            subtitle,
+          });
+        } else {
+          const title = `${fromName} → ${toName}`;
+          const subtitle = `Account Transfer${
+            trf.description ? ` · ${trf.description}` : ''
+          }`;
+
+          if (searchQ) {
+            const haystack =
+              `${title} ${subtitle} ${trf.description || ''} transfer`.toLowerCase();
+            if (!haystack.includes(searchQ)) continue;
+          }
+
+          items.push({
+            kind: 'transfer',
+            id: trf.id,
+            date: trf.transferDate,
+            createdAt: trf.createdAt,
+            transfer: trf,
+            direction: 'internal',
+            signedAmount: trf.amount,
+            title,
+            subtitle,
+          });
         }
       }
-      if (
-        transactionFilters.accountId !== 'all' &&
-        tx.accountId !== transactionFilters.accountId
-      ) {
-        return false;
-      }
-      if (transactionFilters.search.trim()) {
-        const q = transactionFilters.search.toLowerCase();
-        const matchTitle = tx.title.toLowerCase().includes(q);
-        const matchCat = tx.category.toLowerCase().includes(q);
-        const matchNotes = (tx.notes || '').toLowerCase().includes(q);
-        if (!matchTitle && !matchCat && !matchNotes) return false;
-      }
-      return true;
-    });
-  }, [transactions, transactionFilters]);
+    }
+
+    return items.sort(
+      (a, b) =>
+        b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
+    );
+  }, [transactions, transfers, accounts, transactionFilters]);
 
   const activeFilterCount =
     (transactionFilters.month !== 'all' ? 1 : 0) +
@@ -281,7 +412,7 @@ export function TransactionsScreen() {
                     search: e.target.value,
                   }))
                 }
-                placeholder="Search merchant, title, or category..."
+                placeholder="Search merchant, title, transfer, or category..."
                 className="w-full pl-9 pr-8 py-2 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs text-[#191B19] placeholder:text-[#9FA69F] focus:outline-none focus:border-[#191B19]"
               />
               {transactionFilters.search && (
@@ -343,6 +474,9 @@ export function TransactionsScreen() {
                     </option>
                   ))}
                 </optgroup>
+                <optgroup label="Internal Transfers">
+                  <option value="Transfer">Account Transfers</option>
+                </optgroup>
               </select>
 
               <select
@@ -368,7 +502,7 @@ export function TransactionsScreen() {
             {activeFilterCount > 0 && (
               <div className="flex items-center justify-between pt-0.5">
                 <span className="text-[11px] text-[#777F77]">
-                  Showing {filteredTransactions.length} matching record(s)
+                  Showing {filteredHistoryItems.length} matching record(s)
                 </span>
                 <button
                   type="button"
@@ -388,25 +522,25 @@ export function TransactionsScreen() {
             )}
           </div>
 
-          {/* Chronological Transaction List */}
-          {filteredTransactions.length === 0 ? (
+          {/* Chronological Transaction & Transfer List */}
+          {filteredHistoryItems.length === 0 ? (
             <div className="bg-white rounded-[28px] p-7 border border-[#E7EBE5] text-center space-y-3">
               <div className="w-12 h-12 rounded-2xl bg-[#EBF0E9] mx-auto flex items-center justify-center text-[#191B19]">
                 <Receipt className="w-5 h-5" />
               </div>
               <div>
                 <h3 className="text-sm font-semibold text-[#191B19]">
-                  {transactions.length === 0
+                  {transactions.length === 0 && transfers.length === 0
                     ? 'No transactions recorded yet'
-                    : 'No transactions match your filters'}
+                    : 'No records match your filters'}
                 </h3>
                 <p className="text-xs text-[#777F77] mt-1 max-w-[250px] mx-auto">
-                  {transactions.length === 0
+                  {transactions.length === 0 && transfers.length === 0
                     ? 'Scan a receipt with AI or add an expense manually to start tracking your spending.'
                     : 'Try clearing one of the active filters above.'}
                 </p>
               </div>
-              {transactions.length === 0 && (
+              {transactions.length === 0 && transfers.length === 0 && (
                 <div className="flex items-center justify-center gap-2 pt-1">
                   <button
                     type="button"
@@ -427,7 +561,67 @@ export function TransactionsScreen() {
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filteredTransactions.map((tx) => {
+              {filteredHistoryItems.map((item) => {
+                if (item.kind === 'transfer') {
+                  const isIncoming = item.direction === 'in';
+                  const isOutgoing = item.direction === 'out';
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSelectedTransfer(item.transfer)}
+                      className="w-full p-3.5 rounded-[24px] bg-white border border-[#E7EBE5] shadow-pw-card flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-all"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                            isIncoming
+                              ? 'bg-[#E8F5E9] text-[#2E7D32]'
+                              : 'bg-[#EBF0E9] text-[#191B19]'
+                          }`}
+                        >
+                          {isIncoming ? (
+                            <ArrowDownLeft className="w-5 h-5" />
+                          ) : isOutgoing ? (
+                            <ArrowUpRight className="w-5 h-5" />
+                          ) : (
+                            <ArrowLeftRight className="w-5 h-5" />
+                          )}
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-xs font-semibold text-[#191B19] truncate">
+                              {item.title}
+                            </p>
+                            <span className="px-1.5 py-0.5 rounded-full bg-[#EBF0E9] text-[#191B19] text-[9px] font-bold shrink-0">
+                              Transfer
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#777F77] truncate mt-0.5">
+                            {item.subtitle}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <p
+                          className={`text-xs font-bold ${
+                            isIncoming ? 'text-[#2E7D32]' : 'text-[#191B19]'
+                          }`}
+                        >
+                          {isIncoming ? '+' : isOutgoing ? '-' : ''}
+                          {formatCurrency(item.transfer.amount, currency)}
+                        </p>
+                        <p className="text-[10px] text-[#777F77] mt-0.5">
+                          {item.date}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                }
+
+                const tx = item.transaction;
                 const meta = getCategoryMeta(tx.category);
                 const acc = accounts.find((a) => a.id === tx.accountId);
                 return (
@@ -493,7 +687,12 @@ export function TransactionsScreen() {
         transaction={selectedTx}
         onClose={() => setSelectedTx(null)}
       />
+
+      {/* Transfer Detail / Safe Reversal Sheet */}
+      <TransferDetailSheet
+        transfer={selectedTransfer}
+        onClose={() => setSelectedTransfer(null)}
+      />
     </div>
   );
 }
-

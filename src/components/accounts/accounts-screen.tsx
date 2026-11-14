@@ -3,14 +3,27 @@
 import React, { useState } from 'react';
 import { usePennywise } from '@/context/pennywise-context';
 import { ACCOUNT_ICONS, ACCOUNT_TYPE_METADATA, getCategoryMeta } from '@/lib/categories';
-import { canSafelyDeleteAccount, formatCurrency, roundMoney } from '@/lib/money';
-import { Account, AccountType, Transaction } from '@/types/pennywise';
+import {
+  buildAccountTransferEntries,
+  canSafelyDeleteAccount,
+  formatCurrency,
+  roundMoney,
+} from '@/lib/money';
+import { Account, AccountTransfer, AccountType, Transaction } from '@/types/pennywise';
 import { MobileBottomSheet, PwIcon, PwSpinner } from '@/components/ui/pw-icon';
 import { TransactionDetailSheet } from '@/components/transactions/transaction-detail-sheet';
 import {
+  TransferDetailSheet,
+  TransferMoneySheet,
+} from '@/components/accounts/transfer-money-sheet';
+import {
   AlertCircle,
+  ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   Check,
+  ChevronRight,
+  Clock,
   Edit3,
   Landmark,
   Plus,
@@ -32,6 +45,7 @@ export function AccountsScreen() {
     user,
     accounts,
     transactions,
+    transfers,
     contributions,
     goals,
     createAccount,
@@ -47,10 +61,15 @@ export function AccountsScreen() {
   // Modal states
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
+  const [actionMenuAccount, setActionMenuAccount] = useState<Account | null>(null);
+  const [transferSourceAccount, setTransferSourceAccount] =
+    useState<Account | null>(null);
   const [inspectingAccount, setInspectingAccount] = useState<Account | null>(
     null
   );
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
+  const [selectedTransfer, setSelectedTransfer] =
+    useState<AccountTransfer | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Async loading states for account operations
@@ -104,6 +123,10 @@ export function AccountsScreen() {
     setIsSavingAccount(false);
     setIsDeletingAccount(false);
     setIsModalOpen(true);
+  }
+
+  function openTransferModalForAccount(acc: Account) {
+    setTransferSourceAccount(acc);
   }
 
   async function handleSaveAccount(e: React.FormEvent) {
@@ -184,11 +207,13 @@ export function AccountsScreen() {
     }
   }
 
-  // Compute detailed ledger math for an account
+  // Compute detailed ledger math for an account including incoming & outgoing transfers
   function getAccountLedgerMath(accountId: string, openingBal: number) {
     let income = 0;
     let expenses = 0;
     let goalAllocations = 0;
+    let transfersIn = 0;
+    let transfersOut = 0;
 
     for (const tx of transactions) {
       if (tx.accountId !== accountId) continue;
@@ -202,12 +227,31 @@ export function AccountsScreen() {
       }
     }
 
+    for (const trf of transfers) {
+      if (trf.status !== 'completed') continue;
+      if (trf.destinationAccountId === accountId) {
+        transfersIn += trf.amount;
+      }
+      if (trf.sourceAccountId === accountId) {
+        transfersOut += trf.amount;
+      }
+    }
+
     return {
       opening: roundMoney(openingBal),
       income: roundMoney(income),
       expenses: roundMoney(expenses),
       goalAllocations: roundMoney(goalAllocations),
-      current: roundMoney(openingBal + income - expenses - goalAllocations),
+      transfersIn: roundMoney(transfersIn),
+      transfersOut: roundMoney(transfersOut),
+      current: roundMoney(
+        openingBal +
+          income +
+          transfersIn -
+          expenses -
+          goalAllocations -
+          transfersOut
+      ),
     };
   }
 
@@ -350,6 +394,13 @@ export function AccountsScreen() {
             const accTxCount = transactions.filter(
               (t) => t.accountId === acc.id
             ).length;
+            const accTransferCount = transfers.filter(
+              (trf) =>
+                trf.status === 'completed' &&
+                (trf.sourceAccountId === acc.id ||
+                  trf.destinationAccountId === acc.id)
+            ).length;
+            const totalActivityCount = accTxCount + accTransferCount;
 
             return (
               <div
@@ -379,14 +430,15 @@ export function AccountsScreen() {
                     </div>
                   </div>
 
+                  {/* Account Action Trigger (Opens Edit Account, Transfer Money, Transaction History) */}
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      openEditAccountModal(acc);
+                      setActionMenuAccount(acc);
                     }}
-                    aria-label={`Edit ${acc.name}`}
-                    className="w-8 h-8 rounded-full bg-[#F5F7F3] border border-[#E7EBE5] flex items-center justify-center text-[#191B19]"
+                    aria-label={`Account actions for ${acc.name}`}
+                    className="w-8 h-8 rounded-full bg-[#F5F7F3] hover:bg-[#DFFF52] border border-[#E7EBE5] flex items-center justify-center text-[#191B19] transition-colors"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                   </button>
@@ -403,7 +455,8 @@ export function AccountsScreen() {
                     </span>
                   </div>
                   <span className="text-[11px] font-medium text-[#777F77]">
-                    {accTxCount} {accTxCount === 1 ? 'tx' : 'txs'} →
+                    {totalActivityCount}{' '}
+                    {totalActivityCount === 1 ? 'tx' : 'txs'} →
                   </span>
                 </div>
 
@@ -419,10 +472,14 @@ export function AccountsScreen() {
                   </div>
                   <div>
                     <span className="text-[#777F77] block text-[10px]">
-                      + Income
+                      {math.transfersIn > 0 ? '+ Income / In' : '+ Income'}
                     </span>
                     <span className="font-semibold text-[#2E7D32]">
-                      {formatCurrency(math.income, currency, { compact: true })}
+                      {formatCurrency(
+                        math.income + math.transfersIn,
+                        currency,
+                        { compact: true }
+                      )}
                     </span>
                   </div>
                   <div>
@@ -431,7 +488,9 @@ export function AccountsScreen() {
                     </span>
                     <span className="font-semibold text-[#191B19]">
                       {formatCurrency(
-                        math.expenses + math.goalAllocations,
+                        math.expenses +
+                          math.goalAllocations +
+                          math.transfersOut,
                         currency,
                         { compact: true }
                       )}
@@ -443,6 +502,129 @@ export function AccountsScreen() {
           })}
         </div>
       )}
+
+      {/* ACCOUNT ACTIONS MENU SHEET (Edit Account / Transfer Money / Transaction History) */}
+      <MobileBottomSheet
+        isOpen={Boolean(actionMenuAccount)}
+        onClose={() => setActionMenuAccount(null)}
+        title={actionMenuAccount?.name || 'Account Actions'}
+        subtitle={
+          actionMenuAccount
+            ? `Available Balance: ${formatCurrency(
+                accounts.find((a) => a.id === actionMenuAccount.id)
+                  ?.currentBalance ?? actionMenuAccount.currentBalance,
+                currency
+              )}`
+            : undefined
+        }
+      >
+        {actionMenuAccount && (
+          <div className="space-y-2.5">
+            {(() => {
+              const liveAcc =
+                accounts.find((a) => a.id === actionMenuAccount.id) ||
+                actionMenuAccount;
+              return (
+                <>
+                  {/* 1. Edit Account */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionMenuAccount(null);
+                      openEditAccountModal(liveAcc);
+                    }}
+                    className="w-full p-4 rounded-[24px] bg-white hover:bg-[#F5F7F3] border border-[#E7EBE5] shadow-pw-card flex items-center justify-between gap-3.5 text-left active:scale-[0.985] transition-all"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-11 h-11 rounded-2xl bg-[#EBF0E9] text-[#191B19] flex items-center justify-center shrink-0">
+                        <Edit3 className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-sm font-bold text-[#191B19] block">
+                          Edit Account
+                        </span>
+                        <p className="text-xs text-[#777F77] mt-0.5">
+                          Update name, opening balance, icon or account type
+                        </p>
+                      </div>
+                    </div>
+                    <div className="w-8 h-8 rounded-full bg-[#F5F7F3] border border-[#E7EBE5] flex items-center justify-center shrink-0">
+                      <ChevronRight className="w-4 h-4 text-[#191B19]" />
+                    </div>
+                  </button>
+
+                  {/* 2. Transfer Money (Preselects this account as Source Account) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionMenuAccount(null);
+                      openTransferModalForAccount(liveAcc);
+                    }}
+                    className="w-full p-4 rounded-[24px] bg-[#191B19] hover:bg-[#222522] text-white shadow-pw-card flex items-center justify-between gap-3.5 text-left active:scale-[0.985] transition-all"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-11 h-11 rounded-2xl bg-[#DFFF52] text-[#191B19] flex items-center justify-center shrink-0">
+                        <ArrowLeftRight className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-white">
+                            Transfer Money
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-white/15 text-[#DFFF52] text-[10px] font-semibold">
+                            From {liveAcc.name}
+                          </span>
+                        </div>
+                        <p className="text-xs text-white/70 mt-0.5">
+                          Move funds to another bank account or cash wallet
+                        </p>
+                      </div>
+                    </div>
+                    <div className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center shrink-0">
+                      <ChevronRight className="w-4 h-4 text-[#DFFF52]" />
+                    </div>
+                  </button>
+
+                  {/* 3. Transaction History */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionMenuAccount(null);
+                      setInspectingAccount(liveAcc);
+                    }}
+                    className="w-full p-4 rounded-[24px] bg-white hover:bg-[#F5F7F3] border border-[#E7EBE5] shadow-pw-card flex items-center justify-between gap-3.5 text-left active:scale-[0.985] transition-all"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-11 h-11 rounded-2xl bg-[#EBF0E9] text-[#191B19] flex items-center justify-center shrink-0">
+                        <Clock className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-sm font-bold text-[#191B19] block">
+                          Transaction History
+                        </span>
+                        <p className="text-xs text-[#777F77] mt-0.5">
+                          Inspect ledger balance math, transfers &amp; transactions
+                        </p>
+                      </div>
+                    </div>
+                    <div className="w-8 h-8 rounded-full bg-[#F5F7F3] border border-[#E7EBE5] flex items-center justify-center shrink-0">
+                      <ChevronRight className="w-4 h-4 text-[#191B19]" />
+                    </div>
+                  </button>
+                </>
+              );
+            })()}
+          </div>
+        )}
+      </MobileBottomSheet>
+
+      {/* TRANSFER MONEY MODAL */}
+      <TransferMoneySheet
+        isOpen={Boolean(transferSourceAccount)}
+        sourceAccount={transferSourceAccount}
+        onClose={() => setTransferSourceAccount(null)}
+        onCreateSecondAccount={() => openCreateAccountModal()}
+      />
 
       {/* CREATE / EDIT ACCOUNT SHEET */}
       <MobileBottomSheet
@@ -611,7 +793,8 @@ export function AccountsScreen() {
                 const safety = canSafelyDeleteAccount(
                   editingAccount.id,
                   transactions,
-                  contributions
+                  contributions,
+                  transfers
                 );
                 if (!safety.allowed) {
                   return (
@@ -681,6 +864,11 @@ export function AccountsScreen() {
               const accTxs = transactions.filter(
                 (t) => t.accountId === liveAcc.id
               );
+              const accTransferEntries = buildAccountTransferEntries(
+                transfers,
+                accounts,
+                { accountId: liveAcc.id }
+              );
               const accContribs = contributions.filter(
                 (c) => c.sourceAccountId === liveAcc.id
               );
@@ -701,12 +889,32 @@ export function AccountsScreen() {
                         +{formatCurrency(math.income, currency)}
                       </span>
                     </div>
+                    {math.transfersIn > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#777F77]">
+                          + Incoming Transfers (Transfer In)
+                        </span>
+                        <span className="font-semibold text-[#2E7D32]">
+                          +{formatCurrency(math.transfersIn, currency)}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between">
                       <span className="text-[#777F77]">- Recorded Expenses</span>
                       <span className="font-semibold text-[#191B19]">
                         -{formatCurrency(math.expenses, currency)}
                       </span>
                     </div>
+                    {math.transfersOut > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#777F77]">
+                          - Outgoing Transfers (Transfer Out)
+                        </span>
+                        <span className="font-semibold text-[#191B19]">
+                          -{formatCurrency(math.transfersOut, currency)}
+                        </span>
+                      </div>
+                    )}
                     {math.goalAllocations > 0 && (
                       <div className="flex items-center justify-between">
                         <span className="text-[#777F77]">
@@ -728,14 +936,25 @@ export function AccountsScreen() {
                   </div>
 
                   {/* Account Actions */}
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInspectingAccount(null);
+                        openTransferModalForAccount(liveAcc);
+                      }}
+                      className="py-2.5 px-2 rounded-full bg-[#DFFF52] text-[#191B19] text-xs font-semibold flex items-center justify-center gap-1"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" />
+                      <span>Transfer</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
                         setInspectingAccount(null);
                         openEditAccountModal(liveAcc);
                       }}
-                      className="py-2.5 rounded-full bg-white border border-[#E7EBE5] text-xs font-semibold text-[#191B19]"
+                      className="py-2.5 px-2 rounded-full bg-white border border-[#E7EBE5] text-xs font-semibold text-[#191B19]"
                     >
                       Edit Account
                     </button>
@@ -751,11 +970,74 @@ export function AccountsScreen() {
                         setInspectingAccount(null);
                         setActiveTab('transactions');
                       }}
-                      className="py-2.5 rounded-full bg-[#191B19] text-white text-xs font-semibold"
+                      className="py-2.5 px-2 rounded-full bg-[#191B19] text-white text-xs font-semibold"
                     >
-                      Filter in History
+                      Full History
                     </button>
                   </div>
+
+                  {/* Account Transfers Section (Linked Transfer In & Transfer Out) */}
+                  {accTransferEntries.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-semibold text-[#191B19]">
+                        Account Transfers ({accTransferEntries.length})
+                      </h4>
+                      {accTransferEntries.map((entry) => {
+                        const rawTransfer = transfers.find(
+                          (t) => t.id === entry.transferId
+                        );
+                        const isIncoming = entry.direction === 'in';
+                        return (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            onClick={() => {
+                              if (rawTransfer) setSelectedTransfer(rawTransfer);
+                            }}
+                            className="w-full p-3 rounded-2xl bg-white border border-[#E7EBE5] flex items-center justify-between text-left active:scale-[0.99] transition-all"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div
+                                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                                  isIncoming
+                                    ? 'bg-[#E8F5E9] text-[#2E7D32]'
+                                    : 'bg-[#EBF0E9] text-[#191B19]'
+                                }`}
+                              >
+                                {isIncoming ? (
+                                  <ArrowDownLeft className="w-4 h-4" />
+                                ) : (
+                                  <ArrowUpRight className="w-4 h-4" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="text-xs font-semibold text-[#191B19] truncate">
+                                    {entry.title} · {entry.subtitle}
+                                  </p>
+                                </div>
+                                <p className="text-[10px] text-[#777F77] truncate">
+                                  {entry.transferDate}
+                                  {entry.description
+                                    ? ` · ${entry.description}`
+                                    : ''}{' '}
+                                  · Ref #{entry.transferId.slice(0, 6)}
+                                </p>
+                              </div>
+                            </div>
+                            <span
+                              className={`text-xs font-bold shrink-0 ${
+                                isIncoming ? 'text-[#2E7D32]' : 'text-[#191B19]'
+                              }`}
+                            >
+                              {isIncoming ? '+' : '-'}
+                              {formatCurrency(entry.amount, currency)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Account Transactions */}
                   <div className="space-y-2">
@@ -764,7 +1046,7 @@ export function AccountsScreen() {
                     </h4>
                     {accTxs.length === 0 ? (
                       <p className="text-xs text-[#777F77] py-3 text-center bg-white rounded-2xl border border-[#E7EBE5]">
-                        No transactions recorded for this account yet.
+                        No income or expense transactions recorded for this account yet.
                       </p>
                     ) : (
                       accTxs.slice(0, 8).map((tx) => {
@@ -850,7 +1132,11 @@ export function AccountsScreen() {
         transaction={selectedTx}
         onClose={() => setSelectedTx(null)}
       />
+
+      <TransferDetailSheet
+        transfer={selectedTransfer}
+        onClose={() => setSelectedTransfer(null)}
+      />
     </div>
   );
 }
-

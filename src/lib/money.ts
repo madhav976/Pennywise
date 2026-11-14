@@ -1,6 +1,8 @@
 import Decimal from 'decimal.js';
 import {
   Account,
+  AccountTransfer,
+  AccountTransferLedgerEntry,
   CategoryBreakdownItem,
   DailySpendingPoint,
   EXPENSE_CATEGORIES,
@@ -81,15 +83,18 @@ export function formatCurrency(
 
 /**
  * Core Account Balance Formula:
- * Opening Balance + Total Income - Total Expenses - Total Goal Contributions = Current Available Balance
- * Note: Savings goal contributions are tracked in GoalContribution and NOT as expense transactions,
- * preventing any double-counting in Monthly Expenses while accurately deducting from account balances.
+ * Opening Balance + Total Income - Total Expenses - Total Goal Contributions
+ * + Incoming Transfers - Outgoing Transfers = Current Available Balance
+ * Note: Savings goal contributions and account-to-account transfers are tracked in their
+ * own dedicated ledger records and NOT as expense or income transactions, preventing any
+ * distortion of Monthly Expenses or Monthly Income while keeping account balances exact.
  */
 export function calculateAccountBalance(
   openingBalance: number,
   accountId: string,
   transactions: Transaction[],
-  contributions: GoalContribution[]
+  contributions: GoalContribution[],
+  transfers: AccountTransfer[] = []
 ): number {
   let balance = toDecimal(openingBalance);
 
@@ -107,6 +112,16 @@ export function calculateAccountBalance(
     balance = balance.minus(toDecimal(contrib.amount));
   }
 
+  for (const trf of transfers) {
+    if (trf.status === 'reversed') continue;
+    if (trf.sourceAccountId === accountId) {
+      balance = balance.minus(toDecimal(trf.amount));
+    }
+    if (trf.destinationAccountId === accountId) {
+      balance = balance.plus(toDecimal(trf.amount));
+    }
+  }
+
   return roundMoney(balance);
 }
 
@@ -117,7 +132,8 @@ export function synchronizeBalances(
   accounts: Account[],
   transactions: Transaction[],
   goals: SavingsGoal[],
-  contributions: GoalContribution[]
+  contributions: GoalContribution[],
+  transfers: AccountTransfer[] = []
 ): { accounts: Account[]; goals: SavingsGoal[] } {
   const syncedAccounts = accounts.map((acc) => ({
     ...acc,
@@ -126,7 +142,8 @@ export function synchronizeBalances(
       acc.openingBalance,
       acc.id,
       transactions,
-      contributions
+      contributions,
+      transfers
     ),
   }));
 
@@ -172,18 +189,228 @@ export function calculateGoalMetrics(goal: SavingsGoal): {
 export function canSafelyDeleteAccount(
   accountId: string,
   transactions: Transaction[],
-  contributions: GoalContribution[]
+  contributions: GoalContribution[],
+  transfers: AccountTransfer[] = []
 ): { allowed: boolean; reason?: string } {
   const txCount = transactions.filter((t) => t.accountId === accountId).length;
   const contribCount = contributions.filter((c) => c.sourceAccountId === accountId).length;
+  const transferCount = transfers.filter(
+    (trf) =>
+      trf.status !== 'reversed' &&
+      (trf.sourceAccountId === accountId || trf.destinationAccountId === accountId)
+  ).length;
 
-  if (txCount > 0 || contribCount > 0) {
+  if (txCount > 0 || contribCount > 0 || transferCount > 0) {
     return {
       allowed: false,
-      reason: `This account has ${txCount} transaction(s) and ${contribCount} savings contribution(s). Reassign or delete those records first to preserve financial integrity.`,
+      reason: `This account has ${txCount} transaction(s), ${contribCount} savings contribution(s), and ${transferCount} transfer(s). Reverse or delete those records first to preserve financial integrity.`,
     };
   }
   return { allowed: true };
+}
+
+export interface TransferValidationResult {
+  valid: boolean;
+  error?: string;
+  cleanAmount?: number;
+  sourceBalanceBefore?: number;
+  destinationBalanceBefore?: number;
+  sourceBalanceAfter?: number;
+  destinationBalanceAfter?: number;
+  combinedBalanceBefore?: number;
+  combinedBalanceAfter?: number;
+}
+
+/**
+ * Validates an account-to-account transfer request and calculates the exact post-transfer balances.
+ */
+export function validateTransferInput(params: {
+  userId: string;
+  sourceAccountId: string;
+  destinationAccountId: string;
+  amount: number | string;
+  transferDate: string;
+  accounts: Account[];
+  defaultCurrency?: string;
+}): TransferValidationResult {
+  const {
+    userId,
+    sourceAccountId,
+    destinationAccountId,
+    amount,
+    transferDate,
+    accounts,
+    defaultCurrency = 'INR',
+  } = params;
+
+  if (!sourceAccountId || !destinationAccountId) {
+    return {
+      valid: false,
+      error: 'Please select both source and destination accounts.',
+    };
+  }
+
+  if (sourceAccountId === destinationAccountId) {
+    return {
+      valid: false,
+      error: 'Source and destination accounts must be different.',
+    };
+  }
+
+  const sourceAcc = accounts.find((a) => a.id === sourceAccountId);
+  if (!sourceAcc || sourceAcc.userId !== userId) {
+    return {
+      valid: false,
+      error: 'Source account not found or access denied.',
+    };
+  }
+
+  const destAcc = accounts.find((a) => a.id === destinationAccountId);
+  if (!destAcc || destAcc.userId !== userId) {
+    return {
+      valid: false,
+      error: 'Destination account not found or access denied.',
+    };
+  }
+
+  const sourceCurrency = sourceAcc.currency || defaultCurrency;
+  const destCurrency = destAcc.currency || defaultCurrency;
+  if (sourceCurrency !== destCurrency) {
+    return {
+      valid: false,
+      error: `Transfers between different currencies (${sourceCurrency} and ${destCurrency}) are not supported.`,
+    };
+  }
+
+  const numAmount = typeof amount === 'string' ? Number(amount) : amount;
+  if (
+    amount === '' ||
+    amount === null ||
+    amount === undefined ||
+    !Number.isFinite(numAmount)
+  ) {
+    return {
+      valid: false,
+      error: 'Please enter a valid transfer amount.',
+    };
+  }
+
+  const cleanAmount = roundMoney(numAmount);
+  if (cleanAmount <= 0) {
+    return {
+      valid: false,
+      error: 'Transfer amount must be greater than zero.',
+    };
+  }
+
+  const sourceBalanceBefore = roundMoney(sourceAcc.currentBalance);
+  const destinationBalanceBefore = roundMoney(destAcc.currentBalance);
+
+  if (cleanAmount > sourceBalanceBefore) {
+    return {
+      valid: false,
+      error: `Insufficient available balance in ${sourceAcc.name} (Available: ${formatCurrency(
+        sourceBalanceBefore,
+        sourceCurrency
+      )}).`,
+    };
+  }
+
+  if (!transferDate || !/^\d{4}-\d{2}-\d{2}$/.test(transferDate)) {
+    return {
+      valid: false,
+      error: 'Please select a valid transfer date (YYYY-MM-DD).',
+    };
+  }
+
+  const sourceBalanceAfter = subMoney(sourceBalanceBefore, cleanAmount);
+  const destinationBalanceAfter = addMoney(destinationBalanceBefore, cleanAmount);
+  const combinedBalanceBefore = addMoney(sourceBalanceBefore, destinationBalanceBefore);
+  const combinedBalanceAfter = addMoney(sourceBalanceAfter, destinationBalanceAfter);
+
+  return {
+    valid: true,
+    cleanAmount,
+    sourceBalanceBefore,
+    destinationBalanceBefore,
+    sourceBalanceAfter,
+    destinationBalanceAfter,
+    combinedBalanceBefore,
+    combinedBalanceAfter,
+  };
+}
+
+/**
+ * Generates linked Transfer Out (for source account) and Transfer In (for destination account)
+ * ledger entries sharing the same transferId.
+ */
+export function buildAccountTransferEntries(
+  transfers: AccountTransfer[],
+  accounts: Account[],
+  options?: { accountId?: string }
+): AccountTransferLedgerEntry[] {
+  const accountMap = new Map<string, Account>();
+  for (const acc of accounts) {
+    accountMap.set(acc.id, acc);
+  }
+
+  const entries: AccountTransferLedgerEntry[] = [];
+  const filterAccId = options?.accountId;
+
+  for (const trf of transfers) {
+    if (trf.status === 'reversed') continue;
+
+    const sourceAcc = accountMap.get(trf.sourceAccountId);
+    const destAcc = accountMap.get(trf.destinationAccountId);
+    const sourceName = sourceAcc?.name || 'Source Account';
+    const destName = destAcc?.name || 'Destination Account';
+
+    if (!filterAccId || filterAccId === 'all' || filterAccId === trf.sourceAccountId) {
+      entries.push({
+        id: `trf-out-${trf.id}`,
+        transferId: trf.id,
+        userId: trf.userId,
+        accountId: trf.sourceAccountId,
+        counterpartyAccountId: trf.destinationAccountId,
+        counterpartyAccountName: destName,
+        direction: 'out',
+        title: 'Transfer Out',
+        subtitle: `To ${destName}`,
+        amount: roundMoney(trf.amount),
+        currency: trf.currency || 'INR',
+        transferDate: trf.transferDate,
+        description: trf.description,
+        createdAt: trf.createdAt,
+        updatedAt: trf.updatedAt,
+      });
+    }
+
+    if (!filterAccId || filterAccId === 'all' || filterAccId === trf.destinationAccountId) {
+      entries.push({
+        id: `trf-in-${trf.id}`,
+        transferId: trf.id,
+        userId: trf.userId,
+        accountId: trf.destinationAccountId,
+        counterpartyAccountId: trf.sourceAccountId,
+        counterpartyAccountName: sourceName,
+        direction: 'in',
+        title: 'Transfer In',
+        subtitle: `From ${sourceName}`,
+        amount: roundMoney(trf.amount),
+        currency: trf.currency || 'INR',
+        transferDate: trf.transferDate,
+        description: trf.description,
+        createdAt: trf.createdAt,
+        updatedAt: trf.updatedAt,
+      });
+    }
+  }
+
+  return entries.sort(
+    (a, b) =>
+      b.transferDate.localeCompare(a.transferDate) ||
+      b.createdAt.localeCompare(a.createdAt)
+  );
 }
 
 export function getPreviousMonthKey(monthKey: string): string {

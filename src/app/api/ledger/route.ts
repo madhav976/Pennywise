@@ -18,6 +18,7 @@ export async function GET() {
     const [
       accountsRes,
       transactionsRes,
+      transfersRes,
       receiptsRes,
       receiptItemsRes,
       goalsRes,
@@ -35,6 +36,13 @@ export async function GET() {
         .select('*')
         .eq('user_id', user.id)
         .order('transaction_date', { ascending: false })
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('account_transfers')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('status', 'completed')
+        .order('transfer_date', { ascending: false })
         .order('created_at', { ascending: false }),
       supabase
         .from('receipts')
@@ -100,6 +108,7 @@ export async function GET() {
         accountType: row.account_type,
         openingBalance: Number(row.opening_balance),
         currentBalance: Number(row.current_balance),
+        currency: row.currency || undefined,
         monthlyIncome,
         icon: row.icon,
         description: row.description || undefined,
@@ -137,6 +146,21 @@ export async function GET() {
       taxAmount: row.tax_amount !== null ? Number(row.tax_amount) : undefined,
       notes: row.notes || undefined,
       receiptItems: row.receipt_id ? itemsByReceipt.get(row.receipt_id) : undefined,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+
+    const transfers = (transfersRes.data || []).map((row) => ({
+      id: row.id,
+      userId: row.user_id,
+      sourceAccountId: row.source_account_id,
+      destinationAccountId: row.destination_account_id,
+      amount: Number(row.amount),
+      currency: row.currency || 'INR',
+      transferDate: row.transfer_date,
+      description: row.description || undefined,
+      status: row.status as 'completed' | 'reversed',
+      idempotencyKey: row.idempotency_key || undefined,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     }));
@@ -196,6 +220,7 @@ export async function GET() {
         ledger: {
           accounts,
           transactions,
+          transfers,
           receipts,
           goals,
           contributions,

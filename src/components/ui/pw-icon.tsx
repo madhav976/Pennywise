@@ -4,6 +4,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   Banknote,
   Briefcase,
@@ -80,6 +81,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string; strokeW
   TrendingDown,
   RotateCcw,
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   Landmark,
   Wallet,

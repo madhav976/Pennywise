@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   advanceDateByFrequency,
+  buildAccountTransferEntries,
   calculateAccountBalance,
   calculateGoalMetrics,
   canSafelyDeleteAccount,
   computeMonthlyAnalytics,
   getPeriodKeyForDate,
   synchronizeBalances,
+  validateTransferInput,
 } from '@/lib/money';
 import {
   categorizeExpenseByMerchantAndItems,
@@ -21,6 +23,7 @@ import {
 } from '@/lib/camera-utils';
 import {
   Account,
+  AccountTransfer,
   GoalContribution,
   INCOME_CATEGORIES,
   SavingsGoal,
@@ -354,5 +357,249 @@ describe('Pennywise Financial Engine & AI Receipt Categorization', () => {
     expect(analytics.totalExpenses).toBe(0);
     expect(analytics.totalAvailableBalance).toBe(82500);
   });
+
+  it('executes account-to-account money transfers atomically, preserves combined balance & analytics invariance, builds linked history entries, and enforces all validation rules', () => {
+    const baseAccounts: Account[] = [
+      {
+        id: 'acc-cash',
+        userId: 'usr-1',
+        name: 'Cash Wallet',
+        accountType: 'cash',
+        openingBalance: 12000,
+        currentBalance: 12000,
+        currency: 'INR',
+        icon: 'Wallet',
+        createdAt: '2026-11-01T00:00:00Z',
+        updatedAt: '2026-11-01T00:00:00Z',
+      },
+      {
+        id: 'acc-savings',
+        userId: 'usr-1',
+        name: 'Savings Account',
+        accountType: 'savings',
+        openingBalance: 30000,
+        currentBalance: 30000,
+        currency: 'INR',
+        icon: 'PiggyBank',
+        createdAt: '2026-11-01T00:00:00Z',
+        updatedAt: '2026-11-01T00:00:00Z',
+      },
+    ];
+
+    const baselineExpensesAndIncome: Transaction[] = [
+      {
+        id: 'tx-salary',
+        userId: 'usr-1',
+        accountId: 'acc-savings',
+        title: 'Monthly Interest',
+        amount: 500,
+        transactionType: 'income',
+        category: 'Investments',
+        transactionDate: '2026-11-05',
+        createdAt: '2026-11-05T00:00:00Z',
+        updatedAt: '2026-11-05T00:00:00Z',
+      },
+      {
+        id: 'tx-coffee',
+        userId: 'usr-1',
+        accountId: 'acc-cash',
+        title: 'Cafe Coffee',
+        amount: 200,
+        transactionType: 'expense',
+        category: 'Food & Dining',
+        transactionDate: '2026-11-06',
+        createdAt: '2026-11-06T00:00:00Z',
+        updatedAt: '2026-11-06T00:00:00Z',
+      },
+    ];
+
+    // Test 1 — Basic Transfer: Cash Wallet (₹12,000) -> Savings Account (₹30,000), Transfer ₹5,000
+    const transferRecord: AccountTransfer = {
+      id: 'trf-5000-uuid',
+      userId: 'usr-1',
+      sourceAccountId: 'acc-cash',
+      destinationAccountId: 'acc-savings',
+      amount: 5000,
+      currency: 'INR',
+      transferDate: '2026-11-14',
+      description: 'Deposit spare cash into savings',
+      status: 'completed',
+      createdAt: '2026-11-14T10:00:00Z',
+      updatedAt: '2026-11-14T10:00:00Z',
+    };
+
+    const syncedPureTransfer = synchronizeBalances(
+      baseAccounts,
+      [],
+      [],
+      [],
+      [transferRecord]
+    );
+    const cashAfter = syncedPureTransfer.accounts.find((a) => a.id === 'acc-cash')!;
+    const savingsAfter = syncedPureTransfer.accounts.find(
+      (a) => a.id === 'acc-savings'
+    )!;
+
+    expect(cashAfter.currentBalance).toBe(7000);
+    expect(savingsAfter.currentBalance).toBe(35000);
+    // Combined balance remains ₹42,000 (unchanged)
+    expect(cashAfter.currentBalance + savingsAfter.currentBalance).toBe(42000);
+
+    // Test 2 — Analytics Integrity: Monthly Income, Monthly Expenses & Category Breakdown are UNCHANGED by transfers
+    const analyticsBefore = computeMonthlyAnalytics(
+      '2026-11',
+      synchronizeBalances(baseAccounts, baselineExpensesAndIncome, [], [], []).accounts,
+      baselineExpensesAndIncome,
+      []
+    );
+    const syncedWithTransfer = synchronizeBalances(
+      baseAccounts,
+      baselineExpensesAndIncome,
+      [],
+      [],
+      [transferRecord]
+    );
+    const analyticsAfter = computeMonthlyAnalytics(
+      '2026-11',
+      syncedWithTransfer.accounts,
+      baselineExpensesAndIncome,
+      []
+    );
+
+    expect(analyticsAfter.totalIncome).toBe(analyticsBefore.totalIncome);
+    expect(analyticsAfter.totalExpenses).toBe(analyticsBefore.totalExpenses);
+    expect(analyticsAfter.categoryBreakdown).toEqual(analyticsBefore.categoryBreakdown);
+    expect(analyticsAfter.totalAvailableBalance).toBe(
+      analyticsBefore.totalAvailableBalance
+    );
+
+    // Test 3 — Linked History Verification
+    const cashHistory = buildAccountTransferEntries(
+      [transferRecord],
+      baseAccounts,
+      { accountId: 'acc-cash' }
+    );
+    const savingsHistory = buildAccountTransferEntries(
+      [transferRecord],
+      baseAccounts,
+      { accountId: 'acc-savings' }
+    );
+
+    expect(cashHistory).toHaveLength(1);
+    expect(cashHistory[0].title).toBe('Transfer Out');
+    expect(cashHistory[0].direction).toBe('out');
+    expect(cashHistory[0].amount).toBe(5000);
+    expect(cashHistory[0].counterpartyAccountName).toBe('Savings Account');
+    expect(cashHistory[0].transferId).toBe('trf-5000-uuid');
+
+    expect(savingsHistory).toHaveLength(1);
+    expect(savingsHistory[0].title).toBe('Transfer In');
+    expect(savingsHistory[0].direction).toBe('in');
+    expect(savingsHistory[0].amount).toBe(5000);
+    expect(savingsHistory[0].counterpartyAccountName).toBe('Cash Wallet');
+    expect(savingsHistory[0].transferId).toBe(cashHistory[0].transferId);
+
+    // Test 4 — Insufficient Balance Validation
+    const insufficientRes = validateTransferInput({
+      userId: 'usr-1',
+      sourceAccountId: 'acc-cash',
+      destinationAccountId: 'acc-savings',
+      amount: 15000,
+      transferDate: '2026-11-14',
+      accounts: baseAccounts,
+    });
+    expect(insufficientRes.valid).toBe(false);
+    expect(insufficientRes.error).toContain('Insufficient available balance in Cash Wallet');
+
+    // Test 5 — Same Account Validation
+    const sameAccountRes = validateTransferInput({
+      userId: 'usr-1',
+      sourceAccountId: 'acc-cash',
+      destinationAccountId: 'acc-cash',
+      amount: 1000,
+      transferDate: '2026-11-14',
+      accounts: baseAccounts,
+    });
+    expect(sameAccountRes.valid).toBe(false);
+    expect(sameAccountRes.error).toContain(
+      'Source and destination accounts must be different'
+    );
+
+    // Test 6 — Zero / Negative Amount, Unowned Account, Currency Mismatch, Account Deletion Protection & Reversal
+    expect(
+      validateTransferInput({
+        userId: 'usr-1',
+        sourceAccountId: 'acc-cash',
+        destinationAccountId: 'acc-savings',
+        amount: 0,
+        transferDate: '2026-11-14',
+        accounts: baseAccounts,
+      }).valid
+    ).toBe(false);
+
+    expect(
+      validateTransferInput({
+        userId: 'usr-1',
+        sourceAccountId: 'acc-cash',
+        destinationAccountId: 'acc-savings',
+        amount: -250,
+        transferDate: '2026-11-14',
+        accounts: baseAccounts,
+      }).valid
+    ).toBe(false);
+
+    expect(
+      validateTransferInput({
+        userId: 'usr-other-attacker',
+        sourceAccountId: 'acc-cash',
+        destinationAccountId: 'acc-savings',
+        amount: 500,
+        transferDate: '2026-11-14',
+        accounts: baseAccounts,
+      }).valid
+    ).toBe(false);
+
+    const usdAccount: Account = {
+      ...baseAccounts[1],
+      id: 'acc-usd',
+      name: 'USD Account',
+      currency: 'USD',
+    };
+    const currencyMismatchRes = validateTransferInput({
+      userId: 'usr-1',
+      sourceAccountId: 'acc-cash',
+      destinationAccountId: 'acc-usd',
+      amount: 500,
+      transferDate: '2026-11-14',
+      accounts: [baseAccounts[0], usdAccount],
+    });
+    expect(currencyMismatchRes.valid).toBe(false);
+    expect(currencyMismatchRes.error).toContain('different currencies');
+
+    // Account with active transfer cannot be deleted without reversal
+    expect(
+      canSafelyDeleteAccount('acc-cash', [], [], [transferRecord]).allowed
+    ).toBe(false);
+
+    // Reversing the transfer restores both account balances to ₹12,000 and ₹30,000
+    const reversedTransfer: AccountTransfer = {
+      ...transferRecord,
+      status: 'reversed',
+    };
+    const afterReversal = synchronizeBalances(
+      baseAccounts,
+      [],
+      [],
+      [],
+      [reversedTransfer]
+    );
+    expect(
+      afterReversal.accounts.find((a) => a.id === 'acc-cash')!.currentBalance
+    ).toBe(12000);
+    expect(
+      afterReversal.accounts.find((a) => a.id === 'acc-savings')!.currentBalance
+    ).toBe(30000);
+  });
 });
+
 
