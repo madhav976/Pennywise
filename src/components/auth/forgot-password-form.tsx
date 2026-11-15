@@ -49,7 +49,7 @@ export function ForgotPasswordForm() {
 
   return (
     <div className="min-h-dvh w-full bg-[#E4EAE0] flex justify-center overflow-x-hidden">
-      <div className="w-full max-w-[430px] min-h-dvh bg-[#F5F7F3] flex flex-col justify-between px-6 py-8 shadow-pw-elevated animate-fadeIn">
+      <div className="w-full max-w-[430px] min-h-dvh bg-[#F5F7F3] flex flex-col justify-between px-6 pt-[calc(2rem+env(safe-area-inset-top,0px))] pb-[calc(2rem+env(safe-area-inset-bottom,0px))] shadow-pw-elevated animate-fadeIn">
         {/* Top Header */}
         <div className="space-y-6">
           <div className="flex items-center justify-between">

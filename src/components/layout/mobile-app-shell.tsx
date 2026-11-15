@@ -76,7 +76,7 @@ export function MobileAppShell() {
       <div className="w-full max-w-[430px] min-h-dvh bg-[#F5F7F3] relative flex flex-col shadow-pw-elevated overflow-x-hidden">
         {/* Toast Notification Stack */}
         {toasts.length > 0 && (
-          <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-full max-w-[400px] px-4 space-y-2 pointer-events-none">
+          <div className="fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] left-1/2 -translate-x-1/2 z-50 w-full max-w-[400px] px-4 space-y-2 pointer-events-none">
             {toasts.map((toast) => (
               <div
                 key={toast.id}
@@ -112,7 +112,7 @@ export function MobileAppShell() {
         )}
 
         {/* Main Scrollable Screen Content with Page-to-Page Transition */}
-        <main className="flex-1 px-4 pt-4 pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] overflow-x-hidden">
+        <main className="flex-1 px-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] overflow-x-hidden">
           <div key={activeTab} className="animate-pageEnter">
             {activeTab === 'home' && <HomeScreen />}
             {activeTab === 'transactions' && <TransactionsScreen />}

@@ -36,3 +36,10 @@ next-env.d.ts
 
 # supabase
 supabase/.temp/
+
+# capacitor build staging
+.capacitor-build.lock
+.capacitor-build-staging/
+
+# IDE metadata
+.idea/

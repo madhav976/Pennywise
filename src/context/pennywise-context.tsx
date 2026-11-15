@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -35,11 +36,13 @@ import {
   validateTransferInput,
 } from '@/lib/money';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
+import { apiFetch, getAppOrigin } from '@/lib/api-client';
 import {
-  createAccountServerAction,
-  createTransactionServerAction,
-  fetchUserLedgerAction,
-} from '@/app/actions/pennywise-actions';
+  configureNativeStatusBar,
+  hideNativeSplashScreen,
+  registerAndroidBackButtonListener,
+  registerNativeKeyboardListeners,
+} from '@/lib/capacitor-runtime';
 
 export type NavTab = 'home' | 'transactions' | 'goals' | 'accounts';
 
@@ -424,6 +427,47 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
     }
   }, [activeTab]);
 
+  // Keep latest navigation & sheet state in a ref for the single Capacitor Android backButton listener
+  const backStateRef = useRef({
+    isAddExpenseSheetOpen,
+    activeTab,
+  });
+
+  useEffect(() => {
+    backStateRef.current = {
+      isAddExpenseSheetOpen,
+      activeTab,
+    };
+  }, [isAddExpenseSheetOpen, activeTab]);
+
+  // Initialize Capacitor Android native runtime (StatusBar, Keyboard, Hardware Back Button)
+  useEffect(() => {
+    void configureNativeStatusBar('light');
+    const cleanupKeyboard = registerNativeKeyboardListeners();
+    const cleanupBackButton = registerAndroidBackButtonListener(
+      () => ({
+        isAddExpenseSheetOpen: backStateRef.current.isAddExpenseSheetOpen,
+        activeTab: backStateRef.current.activeTab,
+        pathname:
+          typeof window !== 'undefined' ? window.location.pathname : undefined,
+      }),
+      {
+        closeAddFlow,
+        setActiveTab,
+        onNavigateBack: () => {
+          if (typeof window !== 'undefined') {
+            window.history.back();
+          }
+        },
+      }
+    );
+
+    return () => {
+      cleanupKeyboard();
+      cleanupBackButton();
+    };
+  }, [closeAddFlow, setActiveTab]);
+
   const persistLedger = useCallback((userId: string, nextLedger: LedgerState) => {
     const transfersList = nextLedger.transfers || [];
     const synced = synchronizeBalances(
@@ -459,7 +503,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
         setIsDataLoading(true);
 
         // Fetch authoritative database ledger and user profile from /api/ledger
-        const res = await fetch('/api/ledger');
+        const res = await apiFetch('/api/ledger');
         if (res.ok) {
           const json = await res.json();
           if (json.success && json.data) {
@@ -501,7 +545,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
             } = supabase.auth.onAuthStateChange(async (event, session) => {
               if (!mounted) return;
               if (session?.user || event === 'SIGNED_IN') {
-                const refreshRes = await fetch('/api/ledger');
+                const refreshRes = await apiFetch('/api/ledger');
                 if (refreshRes.ok) {
                   const rJson = await refreshRes.json();
                   if (rJson.success && rJson.data && mounted) {
@@ -527,12 +571,19 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
           setIsAuthLoading(false);
           setIsDataLoading(false);
         }
+        void hideNativeSplashScreen();
       }
     }
+
+    // Safety timer so native splash screen never hangs if initial network request is slow
+    const splashFallbackTimer = setTimeout(() => {
+      void hideNativeSplashScreen();
+    }, 2200);
 
     initSession();
     return () => {
       mounted = false;
+      clearTimeout(splashFallbackTimer);
     };
   }, [persistLedger]);
 
@@ -546,7 +597,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
 
       // 1. Try server-side login endpoint first to establish HTTP session cookies
       try {
-        const loginRes = await fetch('/api/auth/login', {
+        const loginRes = await apiFetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: cleanEmail, password }),
@@ -573,7 +624,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
               createdAt: new Date().toISOString(),
             };
 
-            const ledgerRes = await fetch('/api/ledger');
+            const ledgerRes = await apiFetch('/api/ledger');
             if (ledgerRes.ok) {
               const ledJson = await ledgerRes.json();
               if (ledJson.success && ledJson.data) {
@@ -622,7 +673,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
               createdAt: data.user.created_at,
             };
 
-            const ledgerRes = await fetch('/api/ledger');
+            const ledgerRes = await apiFetch('/api/ledger');
             if (ledgerRes.ok) {
               const lJson = await ledgerRes.json();
               if (lJson.success && lJson.data) {
@@ -667,7 +718,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
 
       // 1. Call dedicated server signup endpoint to create auth user and insert into public.profiles
       try {
-        const res = await fetch('/api/auth/signup', {
+        const res = await apiFetch('/api/auth/signup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -688,7 +739,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
         }
 
         // 2. Automatically log in via server login endpoint to establish session cookies
-        const loginRes = await fetch('/api/auth/login', {
+        const loginRes = await apiFetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -721,7 +772,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
             localStorage.removeItem(AUTH_SIGNED_OUT_FLAG_KEY);
             localStorage.setItem(AUTH_SESSION_STORAGE_KEY, JSON.stringify(profile));
 
-            const lRes = await fetch('/api/ledger');
+            const lRes = await apiFetch('/api/ledger');
             if (lRes.ok) {
               const lJson = await lRes.json();
               if (lJson.success && lJson.data) {
@@ -754,7 +805,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
       // Ignore network errors on logout
     }
@@ -785,7 +836,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       if (isSupabaseConfigured()) {
         const supabase = createClient();
         if (supabase) {
-          const origin = typeof window !== 'undefined' ? window.location.origin : '';
+          const origin = getAppOrigin();
           const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
             redirectTo: `${origin}/auth/callback?type=recovery`,
           });
@@ -840,7 +891,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       setUser(updated);
 
       try {
-        await fetch('/api/profile', {
+        await apiFetch('/api/profile', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -887,7 +938,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
           : undefined;
 
       try {
-        const res = await fetch('/api/accounts', {
+        const res = await apiFetch('/api/accounts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -943,7 +994,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const res = await fetch(`/api/accounts/${id}`, {
+        const res = await apiFetch(`/api/accounts/${id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1003,7 +1054,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const res = await fetch(`/api/accounts/${id}`, {
+        const res = await apiFetch(`/api/accounts/${id}`, {
           method: 'DELETE',
         });
 
@@ -1060,7 +1111,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       const cleanAmount = roundMoney(input.amount);
 
       try {
-        const res = await fetch('/api/transfers', {
+        const res = await apiFetch('/api/transfers', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1118,7 +1169,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       if (!target) return { ok: false, error: 'Transfer record not found.' };
 
       try {
-        const res = await fetch(`/api/transfers/${transferId}`, {
+        const res = await apiFetch(`/api/transfers/${transferId}`, {
           method: 'DELETE',
         });
 
@@ -1206,7 +1257,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const res = await fetch('/api/transactions', {
+        const res = await apiFetch('/api/transactions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1315,7 +1366,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       if (cleanAmount <= 0) return { ok: false, error: 'Amount must be greater than zero.' };
 
       try {
-        const res = await fetch(`/api/transactions/${id}`, {
+        const res = await apiFetch(`/api/transactions/${id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1377,7 +1428,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       if (!target) return { ok: false, error: 'Transaction not found.' };
 
       try {
-        const res = await fetch(`/api/transactions/${id}`, {
+        const res = await apiFetch(`/api/transactions/${id}`, {
           method: 'DELETE',
         });
 
@@ -1452,7 +1503,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const res = await fetch('/api/goals', {
+        const res = await apiFetch('/api/goals', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1521,7 +1572,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       if (targetAmt <= 0) return { ok: false, error: 'Target amount must be greater than zero.' };
 
       try {
-        const res = await fetch(`/api/goals/${id}`, {
+        const res = await apiFetch(`/api/goals/${id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1561,7 +1612,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       if (!user) return { ok: false, error: 'Not signed in.' };
 
       try {
-        const res = await fetch(`/api/goals/${id}`, {
+        const res = await apiFetch(`/api/goals/${id}`, {
           method: 'DELETE',
         });
 
@@ -1625,7 +1676,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const res = await fetch('/api/goals/contributions', {
+        const res = await apiFetch('/api/goals/contributions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1695,7 +1746,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const res = await fetch('/api/goals/recurring', {
+        const res = await apiFetch('/api/goals/recurring', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1746,7 +1797,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       if (!rule) return { ok: false, error: 'Recurring rule not found.' };
 
       try {
-        const res = await fetch('/api/goals/recurring', {
+        const res = await apiFetch('/api/goals/recurring', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1792,7 +1843,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       if (!user) return { ok: false, error: 'Not signed in.' };
 
       try {
-        const res = await fetch(`/api/goals/recurring?id=${ruleId}`, {
+        const res = await apiFetch(`/api/goals/recurring?id=${ruleId}`, {
           method: 'DELETE',
         });
 

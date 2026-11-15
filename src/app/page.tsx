@@ -1,22 +1,28 @@
-import { redirect } from 'next/navigation';
-import { createServerSupabase } from '@/lib/supabase/server';
+'use client';
 
-export const dynamic = 'force-dynamic';
+import React from 'react';
+import { usePathname } from 'next/navigation';
+import { MobileAppShell } from '@/components/layout/mobile-app-shell';
+import { LoginForm } from '@/components/auth/login-form';
+import { SignupForm } from '@/components/auth/signup-form';
+import { ForgotPasswordForm } from '@/components/auth/forgot-password-form';
+import { ResetPasswordForm } from '@/components/auth/reset-password-form';
 
-export default async function HomePage() {
-  const supabase = await createServerSupabase();
-  if (supabase) {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+export default function HomePage() {
+  const pathname = usePathname();
 
-    if (user) {
-      redirect('/dashboard');
-    } else {
-      redirect('/login');
-    }
+  if (pathname === '/login') {
+    return <LoginForm />;
+  }
+  if (pathname === '/signup') {
+    return <SignupForm />;
+  }
+  if (pathname === '/forgot-password') {
+    return <ForgotPasswordForm />;
+  }
+  if (pathname === '/reset-password') {
+    return <ResetPasswordForm />;
   }
 
-  // Fallback for unconfigured or offline mode
-  redirect('/login');
+  return <MobileAppShell />;
 }

@@ -3,6 +3,12 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import {
+  getOpenModalCount,
+  isTopModal,
+  registerModalCloseHandler,
+  updateModalCloseHandler,
+} from '@/lib/capacitor-runtime';
+import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
@@ -332,6 +338,13 @@ export function MobileBottomSheet({
 }: MobileBottomSheetProps) {
   const [mounted, setMounted] = React.useState(false);
   const scrollContainerRef = React.useRef<HTMLDivElement>(null);
+  const modalId = React.useId();
+  const onCloseRef = React.useRef(onClose);
+
+  React.useEffect(() => {
+    onCloseRef.current = onClose;
+    updateModalCloseHandler(modalId, () => onCloseRef.current());
+  }, [modalId, onClose]);
 
   React.useEffect(() => {
     setMounted(true);
@@ -345,27 +358,34 @@ export function MobileBottomSheet({
       scrollContainerRef.current.scrollTop = 0;
     }
 
-    const originalOverflow = document.body.style.overflow;
+    const unregisterModal = registerModalCloseHandler(modalId, () => {
+      onCloseRef.current();
+    });
+
     document.body.style.overflow = 'hidden';
 
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        onClose();
+      if (e.key === 'Escape' && isTopModal(modalId)) {
+        e.stopPropagation();
+        onCloseRef.current();
       }
     }
 
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.body.style.overflow = originalOverflow;
+      unregisterModal();
       window.removeEventListener('keydown', handleKeyDown);
+      if (getOpenModalCount() === 0) {
+        document.body.style.overflow = '';
+      }
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, modalId]);
 
   if (!isOpen || !mounted) return null;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex flex-col justify-end items-center bg-[#191B19]/60 backdrop-blur-[4px] animate-fadeIn"
+      className="fixed inset-0 z-[100] flex flex-col justify-end items-center pt-[env(safe-area-inset-top,0px)] bg-[#191B19]/60 backdrop-blur-[4px] animate-fadeIn"
       style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
       onClick={onClose}
     >

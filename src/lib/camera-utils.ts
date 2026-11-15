@@ -3,6 +3,8 @@
  * and MediaStream track cleanup utilities for Pennywise receipt scanning.
  */
 
+import { isCapacitorNative } from '@/lib/api-client';
+
 export type CameraFacingMode = 'environment' | 'user';
 
 export type CameraErrorCategory =
@@ -86,13 +88,15 @@ export function classifyCameraError(error: unknown): CameraErrorInfo {
     errName === 'SecurityError' ||
     /permission|denied|not allowed/i.test(errMessage)
   ) {
+    const isNative = isCapacitorNative();
     return {
       category: 'permission_denied',
       title: 'Camera access is required to scan receipts.',
       message:
         'Pennywise needs permission to use your camera so you can snap and extract receipt details automatically.',
-      browserSettingsHint:
-        'Tap the lock or site-settings icon in your browser address bar, set Camera to "Allow", and tap Try Again — or upload a receipt image from your device.',
+      browserSettingsHint: isNative
+        ? 'Open Android Settings → Apps → Pennywise → Permissions → Camera and set it to "Allow", then tap Try Again — or upload a receipt image from your device.'
+        : 'Tap the lock or site-settings icon in your browser address bar, set Camera to "Allow", and tap Try Again — or upload a receipt image from your device.',
     };
   }
 

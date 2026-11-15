@@ -26,6 +26,8 @@ import {
   supportsCameraTorch,
 } from '@/lib/camera-utils';
 import { formatCurrency, roundMoney } from '@/lib/money';
+import { apiFetch } from '@/lib/api-client';
+import { registerModalCloseHandler } from '@/lib/capacitor-runtime';
 import { MobileBottomSheet, PwIcon, PwSpinner } from '@/components/ui/pw-icon';
 import {
   AlertCircle,
@@ -301,6 +303,14 @@ export function AddExpenseSheet() {
     }
   }, [isAddExpenseSheetOpen, activeAddMode, initialTransactionType, extraction]);
 
+  // Register expanded receipt lightbox overlay in the LIFO modal stack so Android hardware back closes the lightbox first
+  useEffect(() => {
+    if (!isReceiptImageExpanded) return;
+    return registerModalCloseHandler('receipt-lightbox-modal', () => {
+      setIsReceiptImageExpanded(false);
+    });
+  }, [isReceiptImageExpanded]);
+
   function resetFormState(nextType: TransactionType = 'expense') {
     stopCamera();
     setIsCameraViewOpen(true);
@@ -381,7 +391,7 @@ export function AddExpenseSheet() {
       const formData = new FormData();
       formData.append('receipt', file);
 
-      const res = await fetch('/api/receipts/scan', {
+      const res = await apiFetch('/api/receipts/scan', {
         method: 'POST',
         body: formData,
       });
@@ -419,7 +429,7 @@ export function AddExpenseSheet() {
     setScanStageText(`Scanning ${preset.label} with AI...`);
 
     try {
-      const res = await fetch('/api/receipts/scan', {
+      const res = await apiFetch('/api/receipts/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -732,6 +742,7 @@ export function AddExpenseSheet() {
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
+              e.target.value = '';
               if (file) processUploadedFile(file);
             }}
           />
@@ -742,6 +753,7 @@ export function AddExpenseSheet() {
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
+              e.target.value = '';
               if (file) processUploadedFile(file);
             }}
           />
