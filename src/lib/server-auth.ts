@@ -1,5 +1,5 @@
 import 'server-only';
-import { createServerSupabase } from './supabase/server';
+import { createServerSupabase, extractBearerToken } from './supabase/server';
 import { createAdminSupabase } from './supabase/admin';
 
 export const DEFAULT_DEV_USER_ID = '00000000-0000-4000-8000-000000000001';
@@ -14,6 +14,10 @@ export interface CurrentServerUser {
 
 /**
  * Resolves the authenticated user or development user identity on the server.
+ * Supports:
+ * 1. Standard Web cookie-based sessions (@supabase/ssr).
+ * 2. Capacitor Android Bearer-token sessions verified directly via Supabase Auth.
+ *
  * Ensures the user profile exists in public.profiles and returns the Supabase admin client
  * configured with service_role permissions for secure database operations.
  */
@@ -28,13 +32,24 @@ export async function getEffectiveServerUser(options?: {
     return null;
   }
 
-  // 1. Check for real authenticated Supabase user session from cookies
+  const bearerToken = await extractBearerToken();
+
+  // 1. Check for real authenticated Supabase user session (Bearer token or Web cookies)
   try {
     const serverClient = await createServerSupabase();
     if (serverClient) {
       const {
         data: { user: authUser },
-      } = await serverClient.auth.getUser();
+        error: authError,
+      } = bearerToken
+        ? await serverClient.auth.getUser(bearerToken)
+        : await serverClient.auth.getUser();
+
+      // If a Bearer token was explicitly supplied but failed Supabase verification,
+      // reject immediately and never fall back to a development user.
+      if (bearerToken && (authError || !authUser?.id)) {
+        return null;
+      }
 
       if (authUser?.id) {
         // Fetch or ensure profile in public.profiles
@@ -74,9 +89,58 @@ export async function getEffectiveServerUser(options?: {
           supabase: adminClient,
         };
       }
+    } else if (bearerToken) {
+      // Fallback verification via adminClient.auth.getUser(jwt) if serverClient wasn't initialized
+      const {
+        data: { user: tokenUser },
+        error: tokenError,
+      } = await adminClient.auth.getUser(bearerToken);
+
+      if (tokenError || !tokenUser?.id) {
+        return null;
+      }
+
+      const { data: profile } = await adminClient
+        .from('profiles')
+        .select('*')
+        .eq('id', tokenUser.id)
+        .maybeSingle();
+
+      const fullName =
+        profile?.full_name ||
+        tokenUser.user_metadata?.full_name ||
+        tokenUser.email?.split('@')[0] ||
+        'Pennywise Member';
+      const currency =
+        profile?.currency ||
+        tokenUser.user_metadata?.currency ||
+        'INR';
+
+      if (!profile) {
+        await adminClient.from('profiles').upsert({
+          id: tokenUser.id,
+          email: tokenUser.email || null,
+          full_name: fullName,
+          currency: currency,
+        });
+      }
+
+      return {
+        user: {
+          id: tokenUser.id,
+          email: tokenUser.email || '',
+          fullName,
+          currency,
+          isDevUser: false,
+        },
+        supabase: adminClient,
+      };
     }
   } catch {
-    // Session read error
+    if (bearerToken) {
+      return null;
+    }
+    // Session read error on cookie path
   }
 
   // 2. In production or strict mode, never fall back to development identity
@@ -155,4 +219,3 @@ export async function requireAuthUser(options?: {
     supabase: auth.supabase,
   };
 }
-
