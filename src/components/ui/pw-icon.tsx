@@ -331,7 +331,7 @@ export function MobileBottomSheet({
   title,
   subtitle,
   children,
-  maxHeight = 'max-h-[88dvh]',
+  maxHeight = 'max-h-[88vh] max-h-[calc(100dvh-env(safe-area-inset-top,0px)-0.75rem)] sm:max-h-[88dvh]',
   footer,
   hideScrollbar = true,
   className,
@@ -340,6 +340,28 @@ export function MobileBottomSheet({
   const scrollContainerRef = React.useRef<HTMLDivElement>(null);
   const modalId = React.useId();
   const onCloseRef = React.useRef(onClose);
+
+  const handleContentFocusCapture = React.useCallback(
+    (e: React.FocusEvent<HTMLDivElement>) => {
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'SELECT' ||
+          target.tagName === 'TEXTAREA')
+      ) {
+        window.setTimeout(() => {
+          if (
+            scrollContainerRef.current &&
+            scrollContainerRef.current.contains(target)
+          ) {
+            target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          }
+        }, 120);
+      }
+    },
+    []
+  );
 
   React.useEffect(() => {
     onCloseRef.current = onClose;
@@ -385,12 +407,12 @@ export function MobileBottomSheet({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex flex-col justify-end items-center pt-[env(safe-area-inset-top,0px)] bg-[#191B19]/60 backdrop-blur-[4px] animate-fadeIn"
+      className="fixed inset-0 z-[100] flex flex-col justify-end items-center pt-[max(0.75rem,env(safe-area-inset-top,0px))] bg-[#191B19]/60 backdrop-blur-[4px] animate-fadeIn overscroll-contain"
       style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
       onClick={onClose}
     >
       <div
-        className={`w-full max-w-[430px] mx-auto bg-[#F5F7F3] rounded-t-[32px] sm:rounded-t-[36px] border-t border-[#E7EBE5] shadow-2xl flex flex-col overflow-hidden animate-sheetSlideUp ${maxHeight} ${
+        className={`w-full max-w-[430px] sm:max-w-[460px] mx-auto bg-[#F5F7F3] rounded-t-[32px] sm:rounded-t-[36px] border-t border-[#E7EBE5] shadow-2xl flex flex-col min-h-0 overflow-hidden animate-sheetSlideUp max-h-[88vh] max-h-[calc(100dvh-env(safe-area-inset-top,0px)-0.75rem)] ${maxHeight} ${
           className || ''
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -425,16 +447,17 @@ export function MobileBottomSheet({
         {/* Scrollable Content Area */}
         <div
           ref={scrollContainerRef}
-          className={`px-5 sm:px-6 py-4 overflow-y-auto overscroll-contain space-y-4 flex-1 ${
+          onFocusCapture={handleContentFocusCapture}
+          className={`px-4 sm:px-6 py-4 overflow-y-auto overscroll-contain touch-pan-y space-y-4 flex-1 min-h-0 ${
             hideScrollbar ? 'hide-scrollbar' : ''
-          } ${footer ? 'pb-3' : 'pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]'}`}
+          } ${footer ? 'pb-6 sm:pb-7' : 'pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))]'}`}
         >
           {children}
         </div>
 
         {/* Optional Sticky Footer for CTA buttons */}
         {footer && (
-          <div className="px-5 sm:px-6 py-3.5 border-t border-[#E7EBE5] bg-white shrink-0 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+          <div className="px-4 sm:px-6 pt-3.5 border-t border-[#E7EBE5] bg-white/95 backdrop-blur-xs shrink-0 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] shadow-[0_-8px_20px_-12px_rgba(25,27,25,0.12)] z-10">
             {footer}
           </div>
         )}

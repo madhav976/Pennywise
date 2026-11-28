@@ -89,6 +89,22 @@ export function GoalsScreen() {
   const [isSavingRecurring, setIsSavingRecurring] = useState(false);
   const [isProcessingDue, setIsProcessingDue] = useState(false);
 
+  const initialSourceAccountRef = React.useRef<HTMLDivElement>(null);
+  const hasPositiveInitialContribution =
+    !editingGoal && parseFloat(initialContribution) > 0;
+
+  React.useEffect(() => {
+    if (hasPositiveInitialContribution && initialSourceAccountRef.current) {
+      const timer = window.setTimeout(() => {
+        initialSourceAccountRef.current?.scrollIntoView({
+          block: 'nearest',
+          behavior: 'smooth',
+        });
+      }, 60);
+      return () => window.clearTimeout(timer);
+    }
+  }, [hasPositiveInitialContribution]);
+
   const totalSavedAcrossGoals = goals.reduce((s, g) => s + g.savedAmount, 0);
   const totalTargetAcrossGoals = goals.reduce((s, g) => s + g.targetAmount, 0);
   const overallPct =
@@ -546,7 +562,6 @@ export function GoalsScreen() {
         onClose={() => setIsCreateOpen(false)}
         title={editingGoal ? 'Edit Savings Goal' : 'Create a Savings Goal'}
         subtitle="Set your target amount, timeline, and optional initial allocation"
-        maxHeight="max-h-[88dvh]"
         footer={
           <div className="space-y-2">
             {editingGoal && confirmDeleteGoalId === editingGoal.id && (
@@ -605,7 +620,7 @@ export function GoalsScreen() {
           </div>
         }
       >
-        <form id="savings-goal-form" onSubmit={handleSaveGoal} className="space-y-4">
+        <form id="savings-goal-form" onSubmit={handleSaveGoal} className="space-y-3.5 sm:space-y-4">
           {formError && (
             <div className="p-3.5 rounded-2xl bg-[#FFEFEF] border border-[#F5C2C7] text-xs text-[#B42318] flex items-center gap-2">
               <span className="w-1.5 h-1.5 rounded-full bg-[#E5484D] shrink-0" />
@@ -614,7 +629,7 @@ export function GoalsScreen() {
           )}
 
           {/* Section 1: Goal Details */}
-          <div className="bg-white rounded-[24px] p-5 border border-[#E7EBE5] shadow-xs space-y-4">
+          <div className="bg-white rounded-[24px] p-4 sm:p-5 border border-[#E7EBE5] shadow-xs space-y-3.5 sm:space-y-4">
             <div>
               <label className="block text-xs font-semibold text-[#191B19] mb-2">
                 Goal Name *
@@ -629,8 +644,8 @@ export function GoalsScreen() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3.5">
-              <div>
+            <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label className="block text-xs font-semibold text-[#191B19] mb-2">
                   Target ({currency}) *
                 </label>
@@ -646,12 +661,12 @@ export function GoalsScreen() {
                     value={targetAmount}
                     onChange={(e) => setTargetAmount(e.target.value)}
                     placeholder="80000"
-                    className="w-full h-12 pl-8 pr-3.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-sm font-semibold text-[#191B19] placeholder:text-[#9BA39B] focus:outline-none focus:border-[#191B19] focus:ring-1 focus:ring-[#191B19] transition-all"
+                    className="w-full min-w-0 h-12 pl-8 pr-3 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-sm font-semibold text-[#191B19] placeholder:text-[#9BA39B] focus:outline-none focus:border-[#191B19] focus:ring-1 focus:ring-[#191B19] transition-all"
                   />
                 </div>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-semibold text-[#191B19] mb-2">
                   Target Date
                 </label>
@@ -659,21 +674,21 @@ export function GoalsScreen() {
                   type="date"
                   value={targetDate}
                   onChange={(e) => setTargetDate(e.target.value)}
-                  className="w-full h-12 px-3.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs font-semibold text-[#191B19] focus:outline-none focus:border-[#191B19] transition-all"
+                  className="w-full min-w-0 h-12 px-3 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs font-semibold text-[#191B19] focus:outline-none focus:border-[#191B19] focus:ring-1 focus:ring-[#191B19] transition-all"
                 />
               </div>
             </div>
           </div>
 
           {/* Section 2: Goal Icon Selection Grid */}
-          <div className="bg-white rounded-[24px] p-5 border border-[#E7EBE5] shadow-xs space-y-3">
+          <div className="bg-white rounded-[24px] p-4 sm:p-5 border border-[#E7EBE5] shadow-xs space-y-3">
             <div className="flex items-center justify-between">
               <label className="block text-xs font-semibold text-[#191B19]">
                 Goal Icon
               </label>
               <span className="text-[11px] font-medium text-[#777F77]">Tap to select badge</span>
             </div>
-            <div className="grid grid-cols-5 gap-2.5">
+            <div className="grid grid-cols-2 min-[330px]:grid-cols-3 sm:grid-cols-5 gap-2">
               {GOAL_ICONS.map((item) => {
                 const selected = goalIcon === item.id;
                 return (
@@ -681,14 +696,14 @@ export function GoalsScreen() {
                     key={item.id}
                     type="button"
                     onClick={() => setGoalIcon(item.id)}
-                    className={`h-[74px] p-1.5 rounded-2xl border flex flex-col items-center justify-center gap-1.5 transition-all active:scale-95 ${
+                    className={`min-h-[68px] sm:min-h-[74px] py-2 px-2 sm:px-1 rounded-2xl border flex flex-col items-center justify-center gap-1.5 transition-all active:scale-95 ${
                       selected
                         ? 'bg-[#191B19] border-[#191B19] text-[#DFFF52] shadow-sm ring-2 ring-[#191B19]'
                         : 'bg-[#F5F7F3] border-[#E7EBE5] text-[#191B19] hover:bg-white hover:border-[#191B19]'
                     }`}
                   >
                     <PwIcon name={item.icon} className="w-5 h-5 shrink-0" />
-                    <span className="text-[10px] font-medium leading-[1.15] text-center text-current line-clamp-2 px-0.5">
+                    <span className="text-[11px] sm:text-[10px] font-medium leading-[1.2] tracking-tight text-center text-current break-words w-full">
                       {item.label}
                     </span>
                   </button>
@@ -699,7 +714,7 @@ export function GoalsScreen() {
 
           {/* Section 3: Initial Contribution (Only when creating a new goal) */}
           {!editingGoal && (
-            <div className="bg-white rounded-[24px] p-5 border border-[#E7EBE5] shadow-xs space-y-3.5">
+            <div className="bg-white rounded-[24px] p-4 sm:p-5 border border-[#E7EBE5] shadow-xs space-y-3.5">
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <label className="block text-xs font-semibold text-[#191B19]">
@@ -724,7 +739,7 @@ export function GoalsScreen() {
               </div>
 
               {parseFloat(initialContribution) > 0 && (
-                <div className="animate-fadeIn pt-1">
+                <div ref={initialSourceAccountRef} className="animate-fadeIn pt-1">
                   <label className="block text-xs font-semibold text-[#191B19] mb-2">
                     Source Account *
                   </label>
@@ -752,11 +767,11 @@ export function GoalsScreen() {
           )}
 
           {editingGoal && confirmDeleteGoalId !== editingGoal.id && (
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex items-center justify-between pt-1 pb-1">
               <button
                 type="button"
                 onClick={() => setConfirmDeleteGoalId(editingGoal.id)}
-                className="text-xs font-semibold text-[#E5484D] hover:underline inline-flex items-center gap-1.5"
+                className="text-xs font-semibold text-[#E5484D] hover:underline inline-flex items-center gap-1.5 py-1"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Delete Goal</span>
@@ -772,25 +787,48 @@ export function GoalsScreen() {
         onClose={() => setContributingGoal(null)}
         title={`Contribute to ${contributingGoal?.name || 'Goal'}`}
         subtitle="Allocate funds from one of your accounts into this savings goal"
+        footer={
+          contributingGoal && accounts.length > 0 ? (
+            <button
+              type="submit"
+              form="contribute-goal-form"
+              disabled={isContributing}
+              className="w-full h-[52px] rounded-full bg-[#191B19] hover:bg-[#252825] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition-all disabled:opacity-50"
+            >
+              {isContributing ? (
+                <PwSpinner className="w-4 h-4 text-[#DFFF52]" />
+              ) : (
+                <Check className="w-4 h-4 text-[#DFFF52]" />
+              )}
+              <span>
+                {isContributing ? 'Processing Contribution...' : 'Confirm Contribution'}
+              </span>
+            </button>
+          ) : undefined
+        }
       >
         {contributingGoal && (
-          <form onSubmit={handleContributeSubmit} className="space-y-4">
+          <form
+            id="contribute-goal-form"
+            onSubmit={handleContributeSubmit}
+            className="space-y-3.5 sm:space-y-4"
+          >
             {contribError && (
               <div className="p-3 rounded-2xl bg-[#FFEFEF] border border-[#F5C2C7] text-xs text-[#B42318]">
                 {contribError}
               </div>
             )}
 
-            <div className="p-4 rounded-[24px] bg-[#EBF0E9] border border-[#E7EBE5] flex items-center justify-between">
-              <div>
+            <div className="p-4 rounded-[24px] bg-[#EBF0E9] border border-[#E7EBE5] flex items-center justify-between gap-2">
+              <div className="min-w-0">
                 <p className="text-[11px] text-[#777F77]">Current Saved</p>
-                <p className="text-base font-bold text-[#191B19]">
+                <p className="text-base font-bold text-[#191B19] truncate">
                   {formatCurrency(contributingGoal.savedAmount, currency)}
                 </p>
               </div>
-              <div className="text-right">
+              <div className="text-right min-w-0">
                 <p className="text-[11px] text-[#777F77]">Remaining to Goal</p>
-                <p className="text-base font-bold text-[#191B19]">
+                <p className="text-base font-bold text-[#191B19] truncate">
                   {formatCurrency(
                     Math.max(
                       0,
@@ -819,95 +857,78 @@ export function GoalsScreen() {
                 </button>
               </div>
             ) : (
-              <>
-                <div className="bg-white rounded-[24px] p-4 border border-[#E7EBE5] space-y-3">
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#777F77] mb-1">
-                      Contribution Amount ({currency}) *
-                    </label>
-                    <input
-                      type="number"
-                      required
-                      min="1"
-                      step="0.01"
-                      value={contribAmount}
-                      onChange={(e) => setContribAmount(e.target.value)}
-                      placeholder="e.g. 5000"
-                      className="w-full px-3.5 py-2.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-sm font-semibold text-[#191B19]"
-                    />
-                  </div>
+              <div className="bg-white rounded-[24px] p-4 sm:p-5 border border-[#E7EBE5] space-y-3.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-[#777F77] mb-1.5">
+                    Contribution Amount ({currency}) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    step="0.01"
+                    value={contribAmount}
+                    onChange={(e) => setContribAmount(e.target.value)}
+                    placeholder="e.g. 5000"
+                    className="w-full h-12 px-3.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-sm font-semibold text-[#191B19] focus:outline-none focus:border-[#191B19] transition-all"
+                  />
+                </div>
 
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#777F77] mb-1.5">
-                      Select Source Account *
-                    </label>
-                    <div className="space-y-2">
-                      {accounts.map((acc) => {
-                        const isSelected = acc.id === contribSourceAccId;
-                        return (
-                          <button
-                            key={acc.id}
-                            type="button"
-                            onClick={() => setContribSourceAccId(acc.id)}
-                            className={`w-full p-3 rounded-2xl border flex items-center justify-between text-left transition-all ${
-                              isSelected
-                                ? 'bg-[#191B19] border-[#191B19] text-white'
-                                : 'bg-[#F5F7F3] border-[#E7EBE5] text-[#191B19]'
+                <div>
+                  <label className="block text-[11px] font-medium text-[#777F77] mb-1.5">
+                    Select Source Account *
+                  </label>
+                  <div className="space-y-2">
+                    {accounts.map((acc) => {
+                      const isSelected = acc.id === contribSourceAccId;
+                      return (
+                        <button
+                          key={acc.id}
+                          type="button"
+                          onClick={() => setContribSourceAccId(acc.id)}
+                          className={`w-full p-3 rounded-2xl border flex items-center justify-between gap-2 text-left transition-all ${
+                            isSelected
+                              ? 'bg-[#191B19] border-[#191B19] text-white'
+                              : 'bg-[#F5F7F3] border-[#E7EBE5] text-[#191B19]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <PwIcon
+                              name={acc.icon}
+                              className={`w-4 h-4 shrink-0 ${
+                                isSelected ? 'text-[#DFFF52]' : 'text-[#191B19]'
+                              }`}
+                            />
+                            <span className="text-xs font-semibold truncate">
+                              {acc.name}
+                            </span>
+                          </div>
+                          <span
+                            className={`text-xs font-semibold shrink-0 ${
+                              isSelected ? 'text-[#DFFF52]' : 'text-[#777F77]'
                             }`}
                           >
-                            <div className="flex items-center gap-2.5">
-                              <PwIcon
-                                name={acc.icon}
-                                className={`w-4 h-4 ${
-                                  isSelected ? 'text-[#DFFF52]' : 'text-[#191B19]'
-                                }`}
-                              />
-                              <span className="text-xs font-semibold">
-                                {acc.name}
-                              </span>
-                            </div>
-                            <span
-                              className={`text-xs font-semibold ${
-                                isSelected ? 'text-[#DFFF52]' : 'text-[#777F77]'
-                              }`}
-                            >
-                              {formatCurrency(acc.currentBalance, currency)}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#777F77] mb-1">
-                      Note (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={contribNotes}
-                      onChange={(e) => setContribNotes(e.target.value)}
-                      placeholder="e.g. Monthly bonus allocation"
-                      className="w-full px-3.5 py-2 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs text-[#191B19]"
-                    />
+                            {formatCurrency(acc.currentBalance, currency)}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={isContributing}
-                  className="w-full py-4 rounded-full bg-[#191B19] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  {isContributing ? (
-                    <PwSpinner className="w-4 h-4 text-[#DFFF52]" />
-                  ) : (
-                    <Check className="w-4 h-4 text-[#DFFF52]" />
-                  )}
-                  <span>
-                    {isContributing ? 'Processing Contribution...' : 'Confirm Contribution'}
-                  </span>
-                </button>
-              </>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#777F77] mb-1.5">
+                    Note (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={contribNotes}
+                    onChange={(e) => setContribNotes(e.target.value)}
+                    placeholder="e.g. Monthly bonus allocation"
+                    className="w-full h-11 px-3.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs text-[#191B19] focus:outline-none focus:border-[#191B19] transition-all"
+                  />
+                </div>
+              </div>
             )}
           </form>
         )}
@@ -919,9 +940,52 @@ export function GoalsScreen() {
         onClose={() => setAutomatingGoal(null)}
         title={`Automated Savings: ${automatingGoal?.name || ''}`}
         subtitle="Schedule recurring internal allocations within Pennywise"
+        footer={
+          automatingGoal ? (
+            <div className="flex items-center gap-2">
+              {recurringRules.some((r) => r.goalId === automatingGoal.id) && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const rule = recurringRules.find(
+                      (r) => r.goalId === automatingGoal.id
+                    );
+                    if (rule) {
+                      await deleteRecurringContribution(rule.id);
+                      setAutomatingGoal(null);
+                    }
+                  }}
+                  className="h-[52px] px-4 rounded-full bg-white border border-[#F5C2C7] text-[#E5484D] text-xs font-semibold shrink-0 active:scale-95 transition-all"
+                >
+                  Remove Rule
+                </button>
+              )}
+
+              <button
+                type="submit"
+                form="automate-goal-form"
+                disabled={isSavingRecurring}
+                className="flex-1 h-[52px] rounded-full bg-[#191B19] hover:bg-[#252825] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-all disabled:opacity-50"
+              >
+                {isSavingRecurring ? (
+                  <PwSpinner className="w-4 h-4 text-[#DFFF52]" />
+                ) : (
+                  <Check className="w-4 h-4 text-[#DFFF52]" />
+                )}
+                <span>
+                  {isSavingRecurring ? 'Saving Schedule...' : 'Save Automated Schedule'}
+                </span>
+              </button>
+            </div>
+          ) : undefined
+        }
       >
         {automatingGoal && (
-          <form onSubmit={handleSaveRecurringSubmit} className="space-y-4">
+          <form
+            id="automate-goal-form"
+            onSubmit={handleSaveRecurringSubmit}
+            className="space-y-3.5 sm:space-y-4"
+          >
             {/* Important Disclaimer per Prompt Specification */}
             <div className="p-3.5 rounded-2xl bg-[#EBF0E9] border border-[#D8DFD4] flex items-start gap-2.5">
               <ShieldCheck className="w-4 h-4 text-[#191B19] shrink-0 mt-0.5" />
@@ -936,10 +1000,10 @@ export function GoalsScreen() {
               </div>
             )}
 
-            <div className="bg-white rounded-[24px] p-4 border border-[#E7EBE5] space-y-3.5">
+            <div className="bg-white rounded-[24px] p-4 sm:p-5 border border-[#E7EBE5] space-y-3.5">
               {/* Enable / Disable Toggle */}
-              <div className="flex items-center justify-between pb-2 border-b border-[#E7EBE5]">
-                <div>
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#E7EBE5]">
+                <div className="min-w-0">
                   <p className="text-xs font-semibold text-[#191B19]">
                     Enable Automated Contributions
                   </p>
@@ -950,7 +1014,7 @@ export function GoalsScreen() {
                 <button
                   type="button"
                   onClick={() => setRecEnabled(!recEnabled)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 transition-all ${
                     recEnabled
                       ? 'bg-[#DFFF52] text-[#191B19]'
                       : 'bg-[#EBF0E9] text-[#777F77]'
@@ -960,9 +1024,9 @@ export function GoalsScreen() {
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-medium text-[#777F77] mb-1">
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-3">
+                <div className="min-w-0">
+                  <label className="block text-[11px] font-medium text-[#777F77] mb-1.5">
                     Amount ({currency}) *
                   </label>
                   <input
@@ -973,12 +1037,12 @@ export function GoalsScreen() {
                     value={recAmount}
                     onChange={(e) => setRecAmount(e.target.value)}
                     placeholder="3000"
-                    className="w-full px-3.5 py-2.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-sm font-semibold text-[#191B19]"
+                    className="w-full min-w-0 h-12 px-3.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-sm font-semibold text-[#191B19] focus:outline-none focus:border-[#191B19] transition-all"
                   />
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-medium text-[#777F77] mb-1">
+                <div className="min-w-0">
+                  <label className="block text-[11px] font-medium text-[#777F77] mb-1.5">
                     Frequency *
                   </label>
                   <select
@@ -986,7 +1050,7 @@ export function GoalsScreen() {
                     onChange={(e) =>
                       setRecFrequency(e.target.value as RecurringFrequency)
                     }
-                    className="w-full px-3 py-2.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs font-semibold text-[#191B19]"
+                    className="w-full min-w-0 h-12 px-3 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs font-semibold text-[#191B19] focus:outline-none focus:border-[#191B19] transition-all"
                   >
                     <option value="monthly">Monthly</option>
                     <option value="weekly">Weekly</option>
@@ -996,7 +1060,7 @@ export function GoalsScreen() {
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-[#777F77] mb-1">
+                <label className="block text-[11px] font-medium text-[#777F77] mb-1.5">
                   Starting Date *
                 </label>
                 <input
@@ -1004,18 +1068,18 @@ export function GoalsScreen() {
                   required
                   value={recStartDate}
                   onChange={(e) => setRecStartDate(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs font-semibold text-[#191B19]"
+                  className="w-full min-w-0 h-12 px-3.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs font-semibold text-[#191B19] focus:outline-none focus:border-[#191B19] transition-all"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-[#777F77] mb-1">
+                <label className="block text-[11px] font-medium text-[#777F77] mb-1.5">
                   Source Account *
                 </label>
                 <select
                   value={recSourceAccId}
                   onChange={(e) => setRecSourceAccId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs font-semibold text-[#191B19]"
+                  className="w-full min-w-0 h-12 px-3.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs font-semibold text-[#191B19] focus:outline-none focus:border-[#191B19] transition-all"
                 >
                   {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
@@ -1024,41 +1088,6 @@ export function GoalsScreen() {
                   ))}
                 </select>
               </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {recurringRules.some((r) => r.goalId === automatingGoal.id) && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const rule = recurringRules.find(
-                      (r) => r.goalId === automatingGoal.id
-                    );
-                    if (rule) {
-                      await deleteRecurringContribution(rule.id);
-                      setAutomatingGoal(null);
-                    }
-                  }}
-                  className="px-4 py-3.5 rounded-full bg-white border border-[#F5C2C7] text-[#E5484D] text-xs font-semibold"
-                >
-                  Remove Rule
-                </button>
-              )}
-
-              <button
-                type="submit"
-                disabled={isSavingRecurring}
-                className="flex-1 py-3.5 rounded-full bg-[#191B19] text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                {isSavingRecurring ? (
-                  <PwSpinner className="w-4 h-4 text-[#DFFF52]" />
-                ) : (
-                  <Check className="w-4 h-4 text-[#DFFF52]" />
-                )}
-                <span>
-                  {isSavingRecurring ? 'Saving Schedule...' : 'Save Automated Schedule'}
-                </span>
-              </button>
             </div>
           </form>
         )}
@@ -1070,6 +1099,35 @@ export function GoalsScreen() {
         onClose={() => setInspectingGoal(null)}
         title={`${inspectingGoal?.name || 'Goal'} Contributions`}
         subtitle="Complete log of manual and automated allocations"
+        footer={
+          inspectingGoal ? (
+            <button
+              type="button"
+              disabled={isProcessingDue}
+              onClick={async () => {
+                if (isProcessingDue) return;
+                setIsProcessingDue(true);
+                try {
+                  await processDueRecurringContributions();
+                } finally {
+                  setIsProcessingDue(false);
+                }
+              }}
+              className="w-full h-[48px] rounded-full bg-[#EBF0E9] hover:bg-[#DFE7DC] text-[#191B19] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all disabled:opacity-50"
+            >
+              {isProcessingDue ? (
+                <PwSpinner className="w-3.5 h-3.5 text-[#191B19]" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isProcessingDue
+                  ? 'Checking Scheduled Allocations...'
+                  : 'Check & Process Any Due Scheduled Allocations'}
+              </span>
+            </button>
+          ) : undefined
+        }
       >
         {inspectingGoal && (
           <div className="space-y-3">
@@ -1088,50 +1146,24 @@ export function GoalsScreen() {
                   return (
                     <div
                       key={c.id}
-                      className="p-3.5 rounded-2xl bg-white border border-[#E7EBE5] flex items-center justify-between"
+                      className="p-3.5 rounded-2xl bg-white border border-[#E7EBE5] flex items-center justify-between gap-2"
                     >
-                      <div>
-                        <p className="text-xs font-semibold text-[#191B19]">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#191B19] truncate">
                           {acc?.name || 'Source Account'}
                         </p>
-                        <p className="text-[10px] text-[#777F77] mt-0.5">
+                        <p className="text-[10px] text-[#777F77] mt-0.5 break-words">
                           {c.contributionDate}
                           {c.notes ? ` · ${c.notes}` : ''}
                         </p>
                       </div>
-                      <span className="text-xs font-bold text-[#2E7D32]">
+                      <span className="text-xs font-bold text-[#2E7D32] shrink-0">
                         +{formatCurrency(c.amount, currency)}
                       </span>
                     </div>
                   );
                 })
             )}
-
-            <button
-              type="button"
-              disabled={isProcessingDue}
-              onClick={async () => {
-                if (isProcessingDue) return;
-                setIsProcessingDue(true);
-                try {
-                  await processDueRecurringContributions();
-                } finally {
-                  setIsProcessingDue(false);
-                }
-              }}
-              className="w-full py-3 rounded-full bg-[#EBF0E9] text-[#191B19] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
-            >
-              {isProcessingDue ? (
-                <PwSpinner className="w-3.5 h-3.5 text-[#191B19]" />
-              ) : (
-                <RefreshCw className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {isProcessingDue
-                  ? 'Checking Scheduled Allocations...'
-                  : 'Check & Process Any Due Scheduled Allocations'}
-              </span>
-            </button>
           </div>
         )}
       </MobileBottomSheet>
