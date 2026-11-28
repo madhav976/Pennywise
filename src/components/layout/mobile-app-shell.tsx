@@ -2,20 +2,20 @@
 
 import React, { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { usePennywise, NavTab } from '@/context/pennywise-context';
+import { usePennywise } from '@/context/pennywise-context';
 import { LoginForm } from '@/components/auth/login-form';
 import { HomeScreen } from '@/components/home/home-screen';
 import { TransactionsScreen } from '@/components/transactions/transactions-screen';
 import { GoalsScreen } from '@/components/goals/goals-screen';
 import { AccountsScreen } from '@/components/accounts/accounts-screen';
+import {
+  FinancialCalendarScreen,
+  RecurringSubscriptionsScreen,
+} from '@/components/more/upcoming-feature-screens';
 import { AddExpenseSheet } from '@/components/expenses/add-expense-sheet';
+import { BottomNavigation } from '@/components/layout/bottom-navigation';
 import {
   CheckCircle2,
-  Home,
-  Landmark,
-  Plus,
-  Receipt,
-  Target,
   AlertCircle,
   Info,
   X,
@@ -29,6 +29,7 @@ export function MobileAppShell() {
     isAuthLoading,
     activeTab,
     setActiveTab,
+    isAddExpenseSheetOpen,
     openAddFlow,
     toasts,
     dismissToast,
@@ -57,18 +58,6 @@ export function MobileAppShell() {
   if (!user) {
     return <LoginForm />;
   }
-
-  const navItems: Array<{
-    id: NavTab | 'add';
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }> = [
-    { id: 'home', label: 'Home', icon: Home },
-    { id: 'transactions', label: 'Transactions', icon: Receipt },
-    { id: 'add', label: 'Add', icon: Plus },
-    { id: 'goals', label: 'Goals', icon: Target },
-    { id: 'accounts', label: 'Accounts', icon: Landmark },
-  ];
 
   return (
     <div className="min-h-dvh w-full bg-[#E4EAE0] flex justify-center overflow-x-hidden">
@@ -116,55 +105,20 @@ export function MobileAppShell() {
           <div key={activeTab} className="animate-pageEnter">
             {activeTab === 'home' && <HomeScreen />}
             {activeTab === 'transactions' && <TransactionsScreen />}
-            {activeTab === 'goals' && <GoalsScreen />}
             {activeTab === 'accounts' && <AccountsScreen />}
+            {activeTab === 'goals' && <GoalsScreen />}
+            {activeTab === 'recurring' && <RecurringSubscriptionsScreen />}
+            {activeTab === 'calendar' && <FinancialCalendarScreen />}
           </div>
         </main>
 
-        {/* Fixed Bottom Navigation Bar */}
-        <nav
-          aria-label="Primary Bottom Navigation"
-          className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pt-2 bg-gradient-to-t from-[#F5F7F3] via-[#F5F7F3]/95 to-transparent pointer-events-none"
-        >
-          <div className="pointer-events-auto bg-[#202320] text-white rounded-[28px] px-1.5 py-2 shadow-pw-nav grid grid-cols-5 items-center border border-[#191B19]">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              if (item.id === 'add') {
-                return (
-                  <div key="add" className="flex items-center justify-center">
-                    <button
-                      type="button"
-                      onClick={() => openAddFlow('chooser')}
-                      aria-label="Add Expense"
-                      className="w-12 h-12 rounded-full bg-[#DFFF52] text-[#191B19] shadow-pw-lime border-2 border-[#202320] flex items-center justify-center -translate-y-2 active:scale-95 transition-transform"
-                    >
-                      <Plus className="w-6 h-6 stroke-[2.5] block m-auto" />
-                    </button>
-                  </div>
-                );
-              }
-
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id as NavTab)}
-                  className={`flex flex-col items-center justify-center py-1 px-1 rounded-2xl transition-all ${
-                    isActive
-                      ? 'text-[#DFFF52]'
-                      : 'text-white/60 hover:text-white/90'
-                  }`}
-                >
-                  <Icon className="w-5 h-5" />
-                  <span className="text-[10px] font-medium mt-1 tracking-tight">
-                    {item.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
+        {/* Fixed Bottom Navigation Bar with Expandable More Menu */}
+        <BottomNavigation
+          activeTab={activeTab}
+          isAddSheetOpen={isAddExpenseSheetOpen}
+          onSelectTab={setActiveTab}
+          onOpenAdd={() => openAddFlow('chooser')}
+        />
 
         {/* Central Add Expense / Scan Receipt Action Sheet */}
         <AddExpenseSheet />

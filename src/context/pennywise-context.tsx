@@ -59,7 +59,32 @@ import {
   type AuthTransitionMode,
 } from '@/components/auth/auth-transition-overlay';
 
-export type NavTab = 'home' | 'transactions' | 'goals' | 'accounts';
+export type NavTab =
+  | 'home'
+  | 'transactions'
+  | 'accounts'
+  | 'goals'
+  | 'recurring'
+  | 'calendar';
+
+export const VALID_NAV_TABS: readonly NavTab[] = [
+  'home',
+  'transactions',
+  'accounts',
+  'goals',
+  'recurring',
+  'calendar',
+] as const;
+
+export const MORE_NAV_TABS: readonly NavTab[] = [
+  'goals',
+  'recurring',
+  'calendar',
+] as const;
+
+export function isMoreNavTab(tab: NavTab): boolean {
+  return MORE_NAV_TABS.includes(tab);
+}
 
 export interface ToastMessage {
   id: string;
@@ -316,8 +341,9 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
 
     // Seed initial history state if none exists
     const initialHash = window.location.hash.replace('#', '') as NavTab;
-    const validTabs: NavTab[] = ['home', 'transactions', 'goals', 'accounts'];
-    const startingTab: NavTab = validTabs.includes(initialHash) ? initialHash : 'home';
+    const startingTab: NavTab = VALID_NAV_TABS.includes(initialHash)
+      ? initialHash
+      : 'home';
 
     if (startingTab !== 'home') {
       setActiveTabState(startingTab);
@@ -336,8 +362,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
     function handlePopState(event: PopStateEvent) {
       const state = event.state;
       if (state && typeof state.pwTab === 'string') {
-        const valid: NavTab[] = ['home', 'transactions', 'goals', 'accounts'];
-        if (valid.includes(state.pwTab as NavTab)) {
+        if (VALID_NAV_TABS.includes(state.pwTab as NavTab)) {
           setActiveTabState(state.pwTab as NavTab);
         }
         if (state.pwAddSheet && state.pwAddMode) {
@@ -349,8 +374,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
         }
       } else {
         const hashTab = window.location.hash.replace('#', '') as NavTab;
-        const valid: NavTab[] = ['home', 'transactions', 'goals', 'accounts'];
-        if (valid.includes(hashTab)) {
+        if (VALID_NAV_TABS.includes(hashTab)) {
           setActiveTabState(hashTab);
         }
         setIsAddExpenseSheetOpen(false);
