@@ -66,6 +66,23 @@ export function resolveApiUrl(path: string): string {
   return `${backendUrl}${normalizedPath}`;
 }
 
+function isNetworkRefreshFailure(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return true;
+  }
+  if (!err || typeof err !== 'object') {
+    return false;
+  }
+  const name = 'name' in err ? String((err as { name?: unknown }).name) : '';
+  const message = 'message' in err ? String((err as { message?: unknown }).message) : '';
+  const status = 'status' in err ? (err as { status?: unknown }).status : undefined;
+
+  if (name === 'AuthRetryableFetchError' || name === 'TypeError' || status === 0) {
+    return true;
+  }
+  return /failed to fetch|network|offline|load failed|timeout/i.test(message);
+}
+
 /**
  * Retrieves a valid Supabase access token for Capacitor Android requests,
  * refreshing the session automatically if it is expired or near expiration.
@@ -93,24 +110,52 @@ export async function getValidAccessToken(
 
     const {
       data: { session },
+      error: sessionError,
     } = await supabase.auth.getSession();
 
     if (!session?.access_token) {
+      if (sessionError && isNetworkRefreshFailure(sessionError)) {
+        throw new TypeError('Failed to fetch: unable to refresh expired session while offline');
+      }
       return null;
     }
 
     if (session.expires_at) {
       const expiresAtMs = session.expires_at * 1000;
-      if (expiresAtMs - Date.now() < EXPIRY_BUFFER_MS) {
-        const { data: refreshed } = await supabase.auth.refreshSession();
-        if (refreshed?.session?.access_token) {
-          return refreshed.session.access_token;
+      const nowMs = Date.now();
+      if (expiresAtMs - nowMs < EXPIRY_BUFFER_MS) {
+        try {
+          const { data: refreshed, error: refreshError } =
+            await supabase.auth.refreshSession();
+          if (refreshed?.session?.access_token) {
+            return refreshed.session.access_token;
+          }
+          if (expiresAtMs <= nowMs) {
+            if (isNetworkRefreshFailure(refreshError)) {
+              throw new TypeError(
+                'Failed to fetch: unable to refresh expired access token while offline'
+              );
+            }
+            return null;
+          }
+        } catch (refreshEx) {
+          if (expiresAtMs <= nowMs) {
+            if (isNetworkRefreshFailure(refreshEx)) {
+              throw new TypeError(
+                'Failed to fetch: unable to refresh expired access token while offline'
+              );
+            }
+            return null;
+          }
         }
       }
     }
 
     return session.access_token;
-  } catch {
+  } catch (err) {
+    if (err instanceof TypeError && /offline|failed to fetch/i.test(err.message)) {
+      throw err;
+    }
     return null;
   }
 }

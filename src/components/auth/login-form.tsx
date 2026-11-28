@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { usePennywise } from '@/context/pennywise-context';
+import { isCapacitorNative } from '@/lib/api-client';
+import { AuthTransitionOverlay } from '@/components/auth/auth-transition-overlay';
 import {
   Sparkles,
   Mail,
@@ -27,8 +29,18 @@ export function LoginForm() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!loading) return;
+    // Safety bound so the login loading overlay can never remain permanently stuck
+    const safetyTimer = setTimeout(() => {
+      setLoading(false);
+    }, 15000);
+    return () => clearTimeout(safetyTimer);
+  }, [loading]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading) return;
     setError(null);
 
     const cleanEmail = email.trim();
@@ -42,22 +54,35 @@ export function LoginForm() {
     }
 
     setLoading(true);
+    let succeeded = false;
     try {
       const res = await signIn(cleanEmail, password);
       if (!res.ok) {
         setError(res.error || 'Invalid email or password.');
+        return;
+      }
+
+      succeeded = true;
+      if (isCapacitorNative()) {
+        router.replace('/dashboard');
       } else {
-        window.location.href = '/dashboard';
+        window.location.replace('/dashboard');
       }
     } catch (err: any) {
-      setError(err?.message || 'An unexpected error occurred. Please try again.');
+      setError(
+        err?.message ||
+          'Unable to reach Pennywise servers. Please check your internet connection and try again.'
+      );
     } finally {
-      setLoading(false);
+      if (!succeeded) {
+        setLoading(false);
+      }
     }
   }
 
   return (
     <div className="min-h-dvh w-full bg-[#E4EAE0] flex justify-center overflow-x-hidden">
+      {loading && <AuthTransitionOverlay mode="signing_in" />}
       <div className="w-full max-w-[430px] min-h-dvh bg-[#F5F7F3] flex flex-col justify-between px-6 pt-[calc(2rem+env(safe-area-inset-top,0px))] pb-[calc(2rem+env(safe-area-inset-bottom,0px))] shadow-pw-elevated animate-fadeIn">
         {/* Top Header */}
         <div className="space-y-6">
@@ -118,10 +143,11 @@ export function LoginForm() {
                   type="email"
                   autoComplete="email"
                   required
+                  disabled={loading}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@example.com"
-                  className="w-full h-11 pl-10 pr-3.5 rounded-2xl bg-white border border-[#E7EBE5] text-xs text-[#191B19] placeholder:text-[#9EA89E] focus:outline-none focus:ring-2 focus:ring-[#191B19]/20 focus:border-[#191B19] transition-all"
+                  className="w-full h-11 pl-10 pr-3.5 rounded-2xl bg-white border border-[#E7EBE5] text-xs text-[#191B19] placeholder:text-[#9EA89E] focus:outline-none focus:ring-2 focus:ring-[#191B19]/20 focus:border-[#191B19] transition-all disabled:opacity-60"
                 />
               </div>
             </div>
@@ -148,10 +174,11 @@ export function LoginForm() {
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
                   required
+                  disabled={loading}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="w-full h-11 pl-10 pr-10 rounded-2xl bg-white border border-[#E7EBE5] text-xs text-[#191B19] placeholder:text-[#9EA89E] focus:outline-none focus:ring-2 focus:ring-[#191B19]/20 focus:border-[#191B19] transition-all"
+                  className="w-full h-11 pl-10 pr-10 rounded-2xl bg-white border border-[#E7EBE5] text-xs text-[#191B19] placeholder:text-[#9EA89E] focus:outline-none focus:ring-2 focus:ring-[#191B19]/20 focus:border-[#191B19] transition-all disabled:opacity-60"
                 />
                 <button
                   type="button"

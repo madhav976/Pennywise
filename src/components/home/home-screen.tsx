@@ -53,6 +53,7 @@ export function HomeScreen() {
     createAccount,
     updateProfile,
     signOut,
+    isSigningOut,
     setTransactionFilters,
   } = usePennywise();
 
@@ -809,14 +810,16 @@ export function HomeScreen() {
           {/* Sign Out Action */}
           <button
             type="button"
+            disabled={isSigningOut}
             onClick={async () => {
+              if (isSigningOut) return;
               setIsSettingsOpen(false);
               await signOut();
             }}
-            className="w-full h-12 rounded-full bg-white border border-[#F5C2C7] text-[#E5484D] hover:bg-[#FFEFEF] text-xs font-semibold flex items-center justify-center gap-2 shadow-xs active:scale-[0.98] transition-all"
+            className="w-full h-12 rounded-full bg-white border border-[#F5C2C7] text-[#E5484D] hover:bg-[#FFEFEF] text-xs font-semibold flex items-center justify-center gap-2 shadow-xs active:scale-[0.98] transition-all disabled:opacity-50"
           >
             <LogOut className="w-4 h-4" />
-            <span>Sign Out Securely</span>
+            <span>{isSigningOut ? 'Signing Out…' : 'Sign Out Securely'}</span>
           </button>
         </div>
       </MobileBottomSheet>

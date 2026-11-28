@@ -1,4 +1,6 @@
 import { createBrowserClient } from '@supabase/ssr';
+import { createClient as createSupabaseClient } from '@supabase/supabase-js';
+import { isCapacitorNative } from '@/lib/api-client';
 
 export function isSupabaseConfigured(): boolean {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -18,6 +20,10 @@ export function isSupabaseConfigured(): boolean {
 
 let browserClientInstance: ReturnType<typeof createBrowserClient> | null = null;
 
+export function resetBrowserClientForTests(): void {
+  browserClientInstance = null;
+}
+
 export function createClient() {
   if (!isSupabaseConfigured()) {
     return null;
@@ -32,7 +38,18 @@ export function createClient() {
   }
 
   if (!browserClientInstance) {
-    browserClientInstance = createBrowserClient(url, key);
+    if (isCapacitorNative()) {
+      browserClientInstance = createSupabaseClient(url, key, {
+        auth: {
+          storage: window.localStorage,
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true,
+        },
+      });
+    } else {
+      browserClientInstance = createBrowserClient(url, key);
+    }
   }
 
   return browserClientInstance;

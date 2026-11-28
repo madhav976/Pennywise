@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   Account,
   AccountTransfer,
@@ -36,13 +37,27 @@ import {
   validateTransferInput,
 } from '@/lib/money';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
-import { apiFetch, getAppOrigin } from '@/lib/api-client';
+import { apiFetch, getAppOrigin, isCapacitorNative } from '@/lib/api-client';
 import {
   configureNativeStatusBar,
   hideNativeSplashScreen,
   registerAndroidBackButtonListener,
   registerNativeKeyboardListeners,
 } from '@/lib/capacitor-runtime';
+import {
+  AUTH_SESSION_STORAGE_KEY,
+  AUTH_SIGNED_OUT_FLAG_KEY,
+  EMPTY_LEDGER,
+  executeSignOut,
+  getLedgerStorageKey,
+  initializeAndSyncSession,
+  type LedgerState,
+  saveAuthenticatedUserToStorage,
+} from '@/lib/session-hydration';
+import {
+  AuthTransitionOverlay,
+  type AuthTransitionMode,
+} from '@/components/auth/auth-transition-overlay';
 
 export type NavTab = 'home' | 'transactions' | 'goals' | 'accounts';
 
@@ -53,19 +68,10 @@ export interface ToastMessage {
   description?: string;
 }
 
-interface LedgerState {
-  accounts: Account[];
-  transactions: Transaction[];
-  transfers: AccountTransfer[];
-  receipts: ReceiptRecord[];
-  goals: SavingsGoal[];
-  contributions: GoalContribution[];
-  recurringRules: RecurringContribution[];
-}
-
 interface PennywiseContextValue {
   user: UserProfile | null;
   isAuthLoading: boolean;
+  isSigningOut: boolean;
   isDataLoading: boolean;
   isSupabaseConnected: boolean;
   activeTab: NavTab;
@@ -236,8 +242,6 @@ interface PennywiseContextValue {
 
 const PennywiseContext = createContext<PennywiseContextValue | null>(null);
 
-const AUTH_SESSION_STORAGE_KEY = 'pennywise_active_user_v1';
-const AUTH_SIGNED_OUT_FLAG_KEY = 'pennywise_signed_out_v1';
 const USERS_REGISTRY_STORAGE_KEY = 'pennywise_users_registry_v1';
 
 const DEFAULT_USER_PROFILE: UserProfile = {
@@ -247,10 +251,6 @@ const DEFAULT_USER_PROFILE: UserProfile = {
   currency: 'INR',
   createdAt: '2026-11-01T00:00:00.000Z',
 };
-
-function getLedgerStorageKey(userId: string): string {
-  return `pennywise_ledger_v1_${userId}`;
-}
 
 function generateId(prefix: string): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -263,17 +263,9 @@ function getCurrentMonthKey(): string {
   return new Date().toISOString().slice(0, 7);
 }
 
-const EMPTY_LEDGER: LedgerState = {
-  accounts: [],
-  transactions: [],
-  transfers: [],
-  receipts: [],
-  goals: [],
-  contributions: [],
-  recurringRules: [],
-};
-
 export function PennywiseProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
   const [isDataLoading, setIsDataLoading] = useState(false);
@@ -281,6 +273,9 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentMonthKey);
   const [ledger, setLedger] = useState<LedgerState>(EMPTY_LEDGER);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [authTransition, setAuthTransition] = useState<AuthTransitionMode | null>(null);
+  const authEpochRef = useRef(0);
+  const isSigningOutRef = useRef(false);
 
   const [isAddExpenseSheetOpen, setIsAddExpenseSheetOpen] = useState(false);
   const [activeAddMode, setActiveAddMode] = useState<'chooser' | 'scan' | 'manual' | null>(
@@ -494,98 +489,49 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
     return finalState;
   }, []);
 
-  // Load initial authentication & user ledger
+  // Load initial authentication & user ledger (restores cached session first, then syncs with server)
   useEffect(() => {
     let mounted = true;
+    setIsDataLoading(true);
 
-    async function initSession() {
-      try {
-        setIsDataLoading(true);
-
-        // Fetch authoritative database ledger and user profile from /api/ledger
-        const res = await apiFetch('/api/ledger');
-        if (res.ok) {
-          const json = await res.json();
-          if (json.success && json.data) {
-            if (mounted) {
-              setUser(json.data.user);
-              persistLedger(json.data.user.id, json.data.ledger);
-            }
-          }
-        } else if (typeof window !== 'undefined') {
-          // Local storage fallback for offline / unconfigured demo mode
-          const savedUserRaw = localStorage.getItem(AUTH_SESSION_STORAGE_KEY);
-          if (savedUserRaw && mounted) {
-            const parsedUser: UserProfile = JSON.parse(savedUserRaw);
-            if (parsedUser?.id) {
-              setUser(parsedUser);
-              const savedLedgerRaw = localStorage.getItem(getLedgerStorageKey(parsedUser.id));
-              if (savedLedgerRaw) {
-                const parsedLedger: LedgerState = JSON.parse(savedLedgerRaw);
-                persistLedger(parsedUser.id, {
-                  accounts: parsedLedger.accounts || [],
-                  transactions: parsedLedger.transactions || [],
-                  transfers: parsedLedger.transfers || [],
-                  receipts: parsedLedger.receipts || [],
-                  goals: parsedLedger.goals || [],
-                  contributions: parsedLedger.contributions || [],
-                  recurringRules: parsedLedger.recurringRules || [],
-                });
-              }
-            }
-          }
-        }
-
-        // Real-time auth state subscription if Supabase client is available
-        if (isSupabaseConfigured()) {
-          const supabase = createClient();
-          if (supabase) {
-            const {
-              data: { subscription },
-            } = supabase.auth.onAuthStateChange(async (event, session) => {
-              if (!mounted) return;
-              if (session?.user || event === 'SIGNED_IN') {
-                const refreshRes = await apiFetch('/api/ledger');
-                if (refreshRes.ok) {
-                  const rJson = await refreshRes.json();
-                  if (rJson.success && rJson.data && mounted) {
-                    setUser(rJson.data.user);
-                    persistLedger(rJson.data.user.id, rJson.data.ledger);
-                  }
-                }
-              } else if (event === 'SIGNED_OUT') {
-                setUser(null);
-                setLedger(EMPTY_LEDGER);
-              }
-            });
-
-            return () => {
-              subscription.unsubscribe();
-            };
-          }
-        }
-      } catch (err) {
-        console.warn('Session initialization warning:', err);
-      } finally {
-        if (mounted) {
-          setIsAuthLoading(false);
-          setIsDataLoading(false);
-        }
+    const { cleanup } = initializeAndSyncSession({
+      getEpoch: () => authEpochRef.current,
+      isMounted: () => mounted,
+      fetchLedger: () => apiFetch('/api/ledger'),
+      getSupabaseClient: () => (isSupabaseConfigured() ? createClient() : null),
+      onApplySession: (nextUser, nextLedger) => {
+        setUser(nextUser);
+        persistLedger(nextUser.id, nextLedger);
+      },
+      onClearSession: () => {
+        setUser(null);
+        setLedger(EMPTY_LEDGER);
+      },
+      onFinishLoading: () => {
+        setIsAuthLoading(false);
+        setIsDataLoading(false);
         void hideNativeSplashScreen();
-      }
-    }
+      },
+    });
 
     // Safety timer so native splash screen never hangs if initial network request is slow
     const splashFallbackTimer = setTimeout(() => {
       void hideNativeSplashScreen();
     }, 2200);
 
-    initSession();
     return () => {
       mounted = false;
       clearTimeout(splashFallbackTimer);
+      cleanup();
     };
   }, [persistLedger]);
+
+  // Dismiss sign-out loading overlay cleanly once route arrives at /login
+  useEffect(() => {
+    if (authTransition === 'signing_out' && pathname === '/login') {
+      setAuthTransition(null);
+    }
+  }, [authTransition, pathname]);
 
   // Auth Actions
   const signIn = useCallback(
@@ -595,6 +541,11 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: 'Please enter both email and password.' };
       }
 
+      // Advance epoch immediately so any older sign-out or startup sync cannot interfere with this login
+      const loginEpoch = (authEpochRef.current += 1);
+      isSigningOutRef.current = false;
+      setAuthTransition((prev) => (prev === 'signing_out' ? null : prev));
+
       // 1. Try server-side login endpoint first to establish HTTP session cookies
       try {
         const loginRes = await apiFetch('/api/auth/login', {
@@ -602,6 +553,10 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: cleanEmail, password }),
         });
+
+        if (authEpochRef.current !== loginEpoch) {
+          return { ok: false, error: 'Sign-in was superseded.' };
+        }
 
         if (loginRes.ok) {
           const lJson = await loginRes.json();
@@ -616,6 +571,10 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
               }
             }
 
+            if (authEpochRef.current !== loginEpoch) {
+              return { ok: false, error: 'Sign-in was superseded.' };
+            }
+
             const profile: UserProfile = {
               id: lJson.user.id,
               email: lJson.user.email,
@@ -625,16 +584,23 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
             };
 
             const ledgerRes = await apiFetch('/api/ledger');
+            if (authEpochRef.current !== loginEpoch) {
+              return { ok: false, error: 'Sign-in was superseded.' };
+            }
+
             if (ledgerRes.ok) {
               const ledJson = await ledgerRes.json();
               if (ledJson.success && ledJson.data) {
                 persistLedger(profile.id, ledJson.data.ledger);
+              } else {
+                setLedger(EMPTY_LEDGER);
               }
+            } else {
+              setLedger(EMPTY_LEDGER);
             }
 
             setUser(profile);
-            localStorage.removeItem(AUTH_SIGNED_OUT_FLAG_KEY);
-            localStorage.setItem(AUTH_SESSION_STORAGE_KEY, JSON.stringify(profile));
+            saveAuthenticatedUserToStorage(profile);
             showToast('success', `Welcome back, ${profile.fullName}`);
             return { ok: true };
           }
@@ -652,41 +618,68 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       if (isSupabaseConfigured()) {
         const supabase = createClient();
         if (supabase) {
-          const { data, error } = await supabase.auth.signInWithPassword({
-            email: cleanEmail,
-            password,
-          });
+          try {
+            const { data, error } = await supabase.auth.signInWithPassword({
+              email: cleanEmail,
+              password,
+            });
 
-          if (error) {
-            return { ok: false, error: error.message };
-          }
-
-          if (data.user) {
-            let profile: UserProfile = {
-              id: data.user.id,
-              email: data.user.email || cleanEmail,
-              fullName:
-                data.user.user_metadata?.full_name ||
-                cleanEmail.split('@')[0] ||
-                'Pennywise User',
-              currency: data.user.user_metadata?.currency || 'INR',
-              createdAt: data.user.created_at,
-            };
-
-            const ledgerRes = await apiFetch('/api/ledger');
-            if (ledgerRes.ok) {
-              const lJson = await ledgerRes.json();
-              if (lJson.success && lJson.data) {
-                profile = lJson.data.user;
-                persistLedger(profile.id, lJson.data.ledger);
-              }
+            if (authEpochRef.current !== loginEpoch) {
+              return { ok: false, error: 'Sign-in was superseded.' };
             }
 
-            setUser(profile);
-            localStorage.removeItem(AUTH_SIGNED_OUT_FLAG_KEY);
-            localStorage.setItem(AUTH_SESSION_STORAGE_KEY, JSON.stringify(profile));
-            showToast('success', `Welcome back, ${profile.fullName}`);
-            return { ok: true };
+            if (error) {
+              const msg = error.message || '';
+              if (/failed to fetch|network|fetch/i.test(msg)) {
+                return {
+                  ok: false,
+                  error:
+                    'Unable to reach Pennywise servers. Please check your internet connection and try again.',
+                };
+              }
+              return { ok: false, error: msg };
+            }
+
+            if (data.user) {
+              let profile: UserProfile = {
+                id: data.user.id,
+                email: data.user.email || cleanEmail,
+                fullName:
+                  data.user.user_metadata?.full_name ||
+                  cleanEmail.split('@')[0] ||
+                  'Pennywise User',
+                currency: data.user.user_metadata?.currency || 'INR',
+                createdAt: data.user.created_at,
+              };
+
+              const ledgerRes = await apiFetch('/api/ledger');
+              if (authEpochRef.current !== loginEpoch) {
+                return { ok: false, error: 'Sign-in was superseded.' };
+              }
+
+              if (ledgerRes.ok) {
+                const lJson = await ledgerRes.json();
+                if (lJson.success && lJson.data) {
+                  profile = lJson.data.user;
+                  persistLedger(profile.id, lJson.data.ledger);
+                } else {
+                  setLedger(EMPTY_LEDGER);
+                }
+              } else {
+                setLedger(EMPTY_LEDGER);
+              }
+
+              setUser(profile);
+              saveAuthenticatedUserToStorage(profile);
+              showToast('success', `Welcome back, ${profile.fullName}`);
+              return { ok: true };
+            }
+          } catch {
+            return {
+              ok: false,
+              error:
+                'Unable to reach Pennywise servers. Please check your internet connection and try again.',
+            };
           }
         }
       }
@@ -715,6 +708,10 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       if (password.length < 8) {
         return { ok: false, error: 'Password must be at least 8 characters.' };
       }
+
+      authEpochRef.current += 1;
+      isSigningOutRef.current = false;
+      setAuthTransition((prev) => (prev === 'signing_out' ? null : prev));
 
       // 1. Call dedicated server signup endpoint to create auth user and insert into public.profiles
       try {
@@ -804,27 +801,61 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
-    try {
-      await apiFetch('/api/auth/logout', { method: 'POST' });
-    } catch {
-      // Ignore network errors on logout
-    }
-    if (isSupabaseConfigured()) {
-      const supabase = createClient();
-      if (supabase) {
-        await supabase.auth.signOut().catch(() => {});
-      }
-    }
-    localStorage.removeItem(AUTH_SESSION_STORAGE_KEY);
-    localStorage.setItem(AUTH_SIGNED_OUT_FLAG_KEY, 'true');
-    setUser(null);
-    setLedger(EMPTY_LEDGER);
-    setActiveTab('home');
-    showToast('info', 'Signed out securely');
-    if (typeof window !== 'undefined') {
-      window.location.href = '/login';
-    }
-  }, [showToast, setActiveTab]);
+    const isNative = isCapacitorNative();
+
+    await executeSignOut({
+      isSigningOut: () => isSigningOutRef.current,
+      setSigningOut: (active) => {
+        isSigningOutRef.current = active;
+        if (active) {
+          setAuthTransition('signing_out');
+        } else {
+          // Ensure overlay never remains stuck even if already on /login or navigation completed synchronously
+          setTimeout(() => {
+            setAuthTransition((prev) => (prev === 'signing_out' ? null : prev));
+          }, 300);
+        }
+      },
+      advanceEpoch: () => {
+        authEpochRef.current += 1;
+        return authEpochRef.current;
+      },
+      getEpoch: () => authEpochRef.current,
+      isNative,
+      isOffline: () =>
+        typeof navigator !== 'undefined' && navigator.onLine === false,
+      remoteTimeoutMs: 1200,
+      getSupabaseClient: () => (isSupabaseConfigured() ? createClient() : null),
+      performRemoteWebLogout: async (signal) => {
+        await apiFetch('/api/auth/logout', {
+          method: 'POST',
+          signal,
+        });
+      },
+      onClearLocalState: () => {
+        setIsAddExpenseSheetOpen(false);
+        setActiveAddMode(null);
+        setInitialTransactionType('expense');
+        setTransactionFilters({
+          month: 'all',
+          category: 'all',
+          accountId: 'all',
+          search: '',
+        });
+        setUser(null);
+        setLedger(EMPTY_LEDGER);
+        setActiveTabState('home');
+      },
+      onNavigateToLogin: () => {
+        if (typeof window === 'undefined') return;
+        if (isNative) {
+          router.replace('/login');
+        } else {
+          window.location.replace('/login');
+        }
+      },
+    });
+  }, [router]);
 
   const sendPasswordResetEmail = useCallback(
     async (email: string): Promise<{ ok: boolean; error?: string }> => {
@@ -883,27 +914,41 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   const updateProfile = useCallback(
     async (updates: { fullName?: string; currency?: string }) => {
       if (!user) return;
-      const updated: UserProfile = {
-        ...user,
-        fullName: updates.fullName?.trim() || user.fullName,
-        currency: updates.currency || user.currency,
-      };
-      setUser(updated);
+      const nextFullName = updates.fullName?.trim() || user.fullName;
+      const nextCurrency = updates.currency || user.currency;
 
       try {
-        await apiFetch('/api/profile', {
+        const res = await apiFetch('/api/profile', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            fullName: updated.fullName,
-            currency: updated.currency,
+            fullName: nextFullName,
+            currency: nextCurrency,
           }),
         });
-      } catch (e) {
-        console.warn('Failed to persist profile to server:', e);
-      }
 
-      showToast('success', 'Profile preferences updated');
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.success) {
+          const err = json.error || 'Failed to update profile preferences';
+          showToast('error', err);
+          return;
+        }
+
+        const updated: UserProfile = {
+          ...user,
+          fullName: json.data?.fullName || nextFullName,
+          currency: json.data?.currency || nextCurrency,
+        };
+        setUser(updated);
+        saveAuthenticatedUserToStorage(updated);
+        showToast('success', 'Profile preferences updated');
+      } catch (e: any) {
+        console.warn('Failed to persist profile to server:', e);
+        showToast(
+          'error',
+          'You appear to be offline. Profile changes require an internet connection.'
+        );
+      }
     },
     [user, showToast]
   );
@@ -1987,6 +2032,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
     () => ({
       user,
       isAuthLoading,
+      isSigningOut: authTransition === 'signing_out',
       isDataLoading,
       isSupabaseConnected,
       activeTab,
@@ -2039,6 +2085,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
     [
       user,
       isAuthLoading,
+      authTransition,
       isDataLoading,
       isSupabaseConnected,
       activeTab,
@@ -2082,7 +2129,10 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <PennywiseContext.Provider value={value}>{children}</PennywiseContext.Provider>
+    <PennywiseContext.Provider value={value}>
+      {children}
+      {authTransition && <AuthTransitionOverlay mode={authTransition} />}
+    </PennywiseContext.Provider>
   );
 }
 
