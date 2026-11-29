@@ -70,6 +70,15 @@ import {
   AuthTransitionOverlay,
   type AuthTransitionMode,
 } from '@/components/auth/auth-transition-overlay';
+import {
+  AiByokStatus,
+  AiProviderId,
+  clearAllInMemoryByokKeys,
+  defaultByokVault,
+  getByokRecordStatus,
+  sanitizeByokApiKeyInput,
+  testGeminiApiKeyConnection,
+} from '@/lib/ai-byok';
 
 export type NavTab =
   | 'home'
@@ -130,6 +139,9 @@ interface PennywiseContextValue {
   showToast: (type: ToastMessage['type'], title: string, description?: string) => void;
 
   // Navigation & Action Sheet triggers
+  isSettingsOpen: boolean;
+  openSettingsSheet: () => void;
+  closeSettingsSheet: () => void;
   isAddExpenseSheetOpen: boolean;
   setIsAddExpenseSheetOpen: (open: boolean) => void;
   activeAddMode: 'chooser' | 'scan' | 'manual' | null;
@@ -141,6 +153,19 @@ interface PennywiseContextValue {
     initialDate?: string
   ) => void;
   closeAddFlow: () => void;
+
+  // Extensible AI BYOK (Gemini OCR first; ready for additional providers)
+  geminiByokStatus: AiByokStatus;
+  loadActiveByokKey: (provider?: AiProviderId) => Promise<string | null>;
+  saveByokKey: (
+    provider: AiProviderId,
+    apiKey: string
+  ) => Promise<{ ok: boolean; error?: string; status?: AiByokStatus }>;
+  testAndSaveByokKey: (
+    provider: AiProviderId,
+    apiKey?: string
+  ) => Promise<{ ok: boolean; error?: string; status?: AiByokStatus }>;
+  removeByokKey: (provider: AiProviderId) => Promise<void>;
 
   // Filter presets when navigating from Accounts or Categories
   transactionFilters: {
@@ -383,6 +408,11 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   const authEpochRef = useRef(0);
   const isSigningOutRef = useRef(false);
 
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [geminiByokStatus, setGeminiByokStatus] =
+    useState<AiByokStatus>('not_configured');
+  const prevByokUserIdRef = useRef<string | null>(null);
+
   const [isAddExpenseSheetOpen, setIsAddExpenseSheetOpen] = useState(false);
   const [activeAddMode, setActiveAddMode] = useState<'chooser' | 'scan' | 'manual' | null>(
     null
@@ -483,6 +513,156 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const openSettingsSheet = useCallback(() => {
+    setIsSettingsOpen(true);
+  }, []);
+
+  const closeSettingsSheet = useCallback(() => {
+    setIsSettingsOpen(false);
+  }, []);
+
+  // Hydrate & strictly isolate BYOK state whenever the authenticated user changes
+  useEffect(() => {
+    const activeUserId = user?.id || null;
+    if (
+      prevByokUserIdRef.current &&
+      prevByokUserIdRef.current !== activeUserId
+    ) {
+      clearAllInMemoryByokKeys();
+    }
+    prevByokUserIdRef.current = activeUserId;
+
+    if (!activeUserId) {
+      setGeminiByokStatus('not_configured');
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      const record = await defaultByokVault.loadRecord('gemini', activeUserId);
+      if (!cancelled) {
+        setGeminiByokStatus(getByokRecordStatus(record));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  const loadActiveByokKey = useCallback(
+    async (provider: AiProviderId = 'gemini'): Promise<string | null> => {
+      if (!user?.id) return null;
+      const record = await defaultByokVault.loadRecord(provider, user.id);
+      if (provider === 'gemini') {
+        setGeminiByokStatus(getByokRecordStatus(record));
+      }
+      return record?.apiKey || null;
+    },
+    [user?.id]
+  );
+
+  const saveByokKey = useCallback(
+    async (
+      provider: AiProviderId,
+      apiKey: string
+    ): Promise<{ ok: boolean; error?: string; status?: AiByokStatus }> => {
+      if (!user?.id) {
+        return { ok: false, error: 'Please sign in before saving an API key.' };
+      }
+      const clean = sanitizeByokApiKeyInput(apiKey);
+      if (!clean) {
+        return { ok: false, error: 'Please enter a valid Gemini API key.' };
+      }
+      try {
+        const record = await defaultByokVault.saveKey({
+          provider,
+          userId: user.id,
+          apiKey: clean,
+        });
+        const status = getByokRecordStatus(record);
+        if (provider === 'gemini') {
+          setGeminiByokStatus(status);
+        }
+        return { ok: true, status };
+      } catch (err: any) {
+        return {
+          ok: false,
+          error: err?.message || 'Failed to save API key securely.',
+        };
+      }
+    },
+    [user?.id]
+  );
+
+  const testAndSaveByokKey = useCallback(
+    async (
+      provider: AiProviderId,
+      apiKey?: string
+    ): Promise<{ ok: boolean; error?: string; status?: AiByokStatus }> => {
+      if (!user?.id) {
+        return { ok: false, error: 'Please sign in first.' };
+      }
+      const candidateKey =
+        apiKey !== undefined
+          ? sanitizeByokApiKeyInput(apiKey)
+          : await loadActiveByokKey(provider);
+
+      if (!candidateKey) {
+        return {
+          ok: false,
+          error: 'Please enter a Gemini API key before testing.',
+        };
+      }
+
+      const check = await testGeminiApiKeyConnection(candidateKey);
+      if (!check.valid) {
+        // If user edited & tested an unverified key, keep saved status unverified if already stored
+        const existing = defaultByokVault.getCachedRecordSync(provider, user.id);
+        if (existing && existing.apiKey === candidateKey && existing.verified) {
+          const downgraded = await defaultByokVault.markVerified(
+            provider,
+            user.id,
+            false
+          );
+          if (provider === 'gemini') {
+            setGeminiByokStatus(getByokRecordStatus(downgraded));
+          }
+        }
+        return {
+          ok: false,
+          error: check.error || 'Invalid Gemini API key.',
+        };
+      }
+
+      const saved = await defaultByokVault.saveKey({
+        provider,
+        userId: user.id,
+        apiKey: candidateKey,
+        verified: true,
+      });
+      const nextStatus = getByokRecordStatus(saved);
+      if (provider === 'gemini') {
+        setGeminiByokStatus(nextStatus);
+      }
+      showToast('success', 'Gemini API key verified');
+      return { ok: true, status: nextStatus };
+    },
+    [user?.id, loadActiveByokKey, showToast]
+  );
+
+  const removeByokKey = useCallback(
+    async (provider: AiProviderId): Promise<void> => {
+      if (!user?.id) return;
+      await defaultByokVault.removeKey(provider, user.id);
+      if (provider === 'gemini') {
+        setGeminiByokStatus('not_configured');
+      }
+      showToast('info', 'Gemini API key removed');
+    },
+    [user?.id, showToast]
+  );
 
   const openAddFlow = useCallback(
     (
@@ -943,6 +1123,9 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
         });
       },
       onClearLocalState: () => {
+        clearAllInMemoryByokKeys();
+        setIsSettingsOpen(false);
+        setGeminiByokStatus('not_configured');
         setIsAddExpenseSheetOpen(false);
         setActiveAddMode(null);
         setInitialTransactionType('expense');
@@ -2804,6 +2987,9 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       toasts,
       dismissToast,
       showToast,
+      isSettingsOpen,
+      openSettingsSheet,
+      closeSettingsSheet,
       isAddExpenseSheetOpen,
       setIsAddExpenseSheetOpen,
       activeAddMode,
@@ -2811,6 +2997,11 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       initialTransactionDate,
       openAddFlow,
       closeAddFlow,
+      geminiByokStatus,
+      loadActiveByokKey,
+      saveByokKey,
+      testAndSaveByokKey,
+      removeByokKey,
       transactionFilters,
       setTransactionFilters,
       signIn,
@@ -2858,12 +3049,20 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       toasts,
       dismissToast,
       showToast,
+      isSettingsOpen,
+      openSettingsSheet,
+      closeSettingsSheet,
       isAddExpenseSheetOpen,
       activeAddMode,
       initialTransactionType,
       initialTransactionDate,
       openAddFlow,
       closeAddFlow,
+      geminiByokStatus,
+      loadActiveByokKey,
+      saveByokKey,
+      testAndSaveByokKey,
+      removeByokKey,
       transactionFilters,
       signIn,
       signUp,

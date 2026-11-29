@@ -10,6 +10,7 @@ import {
   Transaction,
   UserProfile,
 } from '@/types/pennywise';
+import { clearAllInMemoryByokKeys } from '@/lib/ai-byok';
 
 export const AUTH_SESSION_STORAGE_KEY = 'pennywise_active_user_v1';
 export const AUTH_SIGNED_OUT_FLAG_KEY = 'pennywise_signed_out_v1';
@@ -261,6 +262,7 @@ export function initializeAndSyncSession(
     if (isStale(epochToVerify)) {
       return false;
     }
+    clearAllInMemoryByokKeys();
     clearCachedSessionFromStorage(targetStorage, false);
     if (supabaseClient && !isClearingUnauthorized) {
       isClearingUnauthorized = true;
@@ -291,6 +293,7 @@ export function initializeAndSyncSession(
           if (unsubscribed || !options.isMounted()) return;
 
           if (event === 'SIGNED_OUT') {
+            clearAllInMemoryByokKeys();
             clearCachedSessionFromStorage(targetStorage, false);
             options.onClearSession('signed_out');
             return;
@@ -447,6 +450,7 @@ export async function executeSignOut(
 
   try {
     // 1. Immediate authoritative local teardown (offline-safe, zero network delay)
+    clearAllInMemoryByokKeys();
     clearCachedSessionFromStorage(targetStorage, true);
     options.onClearLocalState();
 

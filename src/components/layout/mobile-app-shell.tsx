@@ -13,6 +13,7 @@ import {
   RecurringSubscriptionsScreen,
 } from '@/components/more/upcoming-feature-screens';
 import { AddExpenseSheet } from '@/components/expenses/add-expense-sheet';
+import { ProfileSettingsSheet } from '@/components/settings/profile-settings-sheet';
 import { BottomNavigation } from '@/components/layout/bottom-navigation';
 import {
   CheckCircle2,
@@ -122,6 +123,9 @@ export function MobileAppShell() {
 
         {/* Central Add Expense / Scan Receipt Action Sheet */}
         <AddExpenseSheet />
+
+        {/* Shared Profile, Preferences & AI Integrations Settings Sheet */}
+        <ProfileSettingsSheet />
       </div>
     </div>
   );

@@ -13,6 +13,12 @@ import {
   parseRawReceiptText,
 } from '@/lib/receipt-intelligence';
 import { roundMoney } from '@/lib/money';
+import { requireAuthUser } from '@/lib/server-auth';
+import {
+  callGeminiVisionWithFallback,
+  missingGeminiKeyError,
+  resolveRequestGeminiApiKey,
+} from '@/lib/gemini-server';
 
 const ALLOWED_MIME_TYPES = [
   'image/jpeg',
@@ -62,9 +68,21 @@ const AiExtractionSchema = z.object({
 
 export async function POST(request: NextRequest) {
   const startTime = Date.now();
-  let currentStage = 'init';
+  let currentStage = 'auth';
 
   try {
+    const auth = await requireAuthUser();
+    if (!auth.success) {
+      return NextResponse.json(
+        {
+          error: auth.error,
+          code: 'UNAUTHORIZED',
+        },
+        { status: auth.status }
+      );
+    }
+
+    currentStage = 'init';
     const contentType = request.headers.get('content-type') || '';
 
     let imageBase64: string | null = null;
@@ -192,15 +210,46 @@ export async function POST(request: NextRequest) {
       .digest('hex')
       .slice(0, 32);
 
-    const geminiApiKey =
-      process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    // DEMO / SAMPLE TEXT PARSING PATH (No image uploaded — preserves sample receipt testing without requiring a Gemini key)
+    if (!imageBase64 && ocrTextFallback) {
+      currentStage = 'sample_ocr_parser';
+      console.log(
+        `[RECEIPT_SCAN_DIAGNOSTIC] Stage: sample_ocr_parser | Text length: ${ocrTextFallback.length}`
+      );
+      const extraction = parseRawReceiptText(ocrTextFallback, receiptHash);
+      return NextResponse.json({ data: extraction });
+    }
 
-    // MULTIMODAL AI EXTRACTION (Using Gemini 2.5 Flash Vision)
-    if (geminiApiKey && imageBase64 && geminiApiKey !== 'your-gemini-api-key') {
-      currentStage = 'multimodal_ai_extraction';
-      const aiStart = Date.now();
+    // IMAGE RECEIPT OCR PATH (Requires valid user BYOK header or server fallback Gemini key)
+    const resolvedKey = resolveRequestGeminiApiKey(request.headers, {
+      allowServerFallback: true,
+    });
 
-      const prompt = `You are PennyWise Receipt Intelligence, an expert OCR, document understanding, and financial parsing system specializing in Indian and global retail, dining, grocery, healthcare, and utility receipts.
+    if (!resolvedKey.apiKey || !imageBase64) {
+      if (resolvedKey.rejectedEmptyUserHeader) {
+        return NextResponse.json(
+          {
+            error:
+              'Your configured Gemini API key is empty or invalid. Update it in Settings → AI & Integrations → Gemini OCR.',
+            code: 'INVALID_KEY',
+          },
+          { status: 400 }
+        );
+      }
+      const missing = missingGeminiKeyError();
+      return NextResponse.json(
+        {
+          error: missing.error,
+          code: missing.code,
+        },
+        { status: missing.status }
+      );
+    }
+
+    currentStage = 'multimodal_ai_extraction';
+    const aiStart = Date.now();
+
+    const prompt = `You are PennyWise Receipt Intelligence, an expert OCR, document understanding, and financial parsing system specializing in Indian and global retail, dining, grocery, healthcare, and utility receipts.
 
 Analyze the provided receipt image with extreme care and extract all financial data into a strictly valid JSON object matching this schema:
 {
@@ -281,167 +330,151 @@ CRITICAL EXTRACTION RULES:
   * If merchant name is doubtful or missing, set needs_review = true.
   * If the image is blurry or partially obscured, add a descriptive warning.`;
 
-      console.log(`[RECEIPT_SCAN_DIAGNOSTIC] Stage: ai_call_start | Model: gemini-2.5-flash`);
+    console.log(
+      `[RECEIPT_SCAN_DIAGNOSTIC] Stage: ai_call_start | KeySource: ${resolvedKey.source}`
+    );
 
-      try {
-        const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiApiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [
-                {
-                  parts: [
-                    { text: prompt },
-                    {
-                      inlineData: {
-                        mimeType,
-                        data: imageBase64,
-                      },
-                    },
-                  ],
-                },
-              ],
-              generationConfig: {
-                responseMimeType: 'application/json',
-                temperature: 0.0,
-              },
-            }),
-          }
-        );
+    const visionRes = await callGeminiVisionWithFallback({
+      apiKey: resolvedKey.apiKey,
+      prompt,
+      mimeType,
+      imageBase64,
+    });
 
-        const aiDuration = Date.now() - aiStart;
-        console.log(
-          `[RECEIPT_SCAN_DIAGNOSTIC] Stage: ai_response | Status: ${geminiRes.status} | Duration: ${aiDuration}ms`
-        );
+    const aiDuration = Date.now() - aiStart;
+    console.log(
+      `[RECEIPT_SCAN_DIAGNOSTIC] Stage: ai_response | Ok: ${visionRes.ok} | Model: ${visionRes.modelUsed || 'n/a'} | Duration: ${aiDuration}ms`
+    );
 
-        if (geminiRes.ok) {
-          currentStage = 'json_parsing_and_validation';
-          const geminiJson = await geminiRes.json();
-          const rawCandidateText =
-            geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    if (!visionRes.ok || !visionRes.candidateText) {
+      const mapped = visionRes.mappedError || {
+        status: 502,
+        code: 'UPSTREAM_ERROR',
+        error:
+          'Failed to analyze receipt with Gemini OCR. Please try again or enter the expense manually.',
+      };
+      return NextResponse.json(
+        {
+          error: mapped.error,
+          code: mapped.code,
+        },
+        { status: mapped.status }
+      );
+    }
 
-          if (rawCandidateText) {
-            const rawParsed = JSON.parse(rawCandidateText);
-            const validated = AiExtractionSchema.safeParse(rawParsed);
+    currentStage = 'json_parsing_and_validation';
+    let rawParsed: unknown;
+    try {
+      rawParsed = JSON.parse(visionRes.candidateText);
+    } catch {
+      return NextResponse.json(
+        {
+          error:
+            'Gemini returned an unreadable OCR response. Please retake a clearer photo or enter the receipt manually.',
+          code: 'UPSTREAM_ERROR',
+        },
+        { status: 502 }
+      );
+    }
 
-            if (validated.success) {
-              const data = validated.data;
+    const validated = AiExtractionSchema.safeParse(rawParsed);
+    if (!validated.success) {
+      console.warn(
+        `[RECEIPT_SCAN_DIAGNOSTIC] Stage: validation_error | Schema errors:`,
+        validated.error.errors
+      );
+      return NextResponse.json(
+        {
+          error:
+            'Could not extract structured fields from this receipt photo. Please try a clearer image or enter the details manually.',
+          code: 'UPSTREAM_ERROR',
+        },
+        { status: 422 }
+      );
+    }
 
-              const items: ReceiptItemInput[] = (data.items || []).map((item) => ({
-                name: String(item.name || 'Item').trim(),
-                quantity: Number(item.quantity) > 0 ? Number(item.quantity) : 1,
-                unitPrice: roundMoney(
-                  Number(item.unit_price) || Number(item.total_price) || 0
-                ),
-                totalPrice: roundMoney(Number(item.total_price) || 0),
-              }));
+    const data = validated.data;
 
-              // Cross-verify category with item-aware categorizer if AI was uncertain
-              const itemAware = categorizeExpenseByMerchantAndItems(
-                data.merchant_name || '',
-                items
-              );
-              const normalizedAiCat = normalizeCategoryName(data.category);
-              const finalCategory =
-                normalizedAiCat !== 'Other' ? normalizedAiCat : itemAware.category;
+    const items: ReceiptItemInput[] = (data.items || []).map((item) => ({
+      name: String(item.name || 'Item').trim(),
+      quantity: Number(item.quantity) > 0 ? Number(item.quantity) : 1,
+      unitPrice: roundMoney(
+        Number(item.unit_price) || Number(item.total_price) || 0
+      ),
+      totalPrice: roundMoney(Number(item.total_price) || 0),
+    }));
 
-              // Arithmetic discrepancy check on server
-              const subtotal = data.subtotal ? roundMoney(data.subtotal) : undefined;
-              const discount = data.discount ? roundMoney(data.discount) : undefined;
-              const tax = data.tax ? roundMoney(data.tax) : undefined;
-              const totalAmount = roundMoney(data.total_amount);
+    // Cross-verify category with item-aware categorizer if AI was uncertain
+    const itemAware = categorizeExpenseByMerchantAndItems(
+      data.merchant_name || '',
+      items
+    );
+    const normalizedAiCat = normalizeCategoryName(data.category);
+    const finalCategory =
+      normalizedAiCat !== 'Other' ? normalizedAiCat : itemAware.category;
 
-              const warnings = [...(data.warnings || [])];
-              let needsReview = Boolean(data.needs_review);
+    // Arithmetic discrepancy check on server
+    const subtotal = data.subtotal ? roundMoney(data.subtotal) : undefined;
+    const discount = data.discount ? roundMoney(data.discount) : undefined;
+    const tax = data.tax ? roundMoney(data.tax) : undefined;
+    const totalAmount = roundMoney(data.total_amount);
 
-              if (subtotal !== undefined && totalAmount > 0) {
-                const expected = roundMoney(
-                  subtotal - (discount || 0) + (tax || 0)
-                );
-                const diff = Math.abs(expected - totalAmount);
-                if (diff > 2.0) {
-                  needsReview = true;
-                  warnings.push(
-                    `Arithmetic check: Subtotal (${subtotal}) - Discount (${discount || 0}) + Tax (${tax || 0}) = ${expected}, but extracted total is ${totalAmount}. Please verify.`
-                  );
-                }
-              }
+    const warnings = [...(data.warnings || [])];
+    let needsReview = Boolean(data.needs_review);
 
-              if (totalAmount <= 0) {
-                needsReview = true;
-                warnings.push(
-                  'Extracted total amount is 0 or unverified. Please check and enter the total.'
-                );
-              }
-
-              const result: ScannedReceiptExtraction = {
-                isValidReceipt: totalAmount > 0 || items.length > 0,
-                qualityWarning: warnings.length > 0 ? warnings[0] : undefined,
-                receiptHash,
-                merchantName: String(data.merchant_name || '').trim(),
-                transactionDate:
-                  data.purchase_date && /^\d{4}-\d{2}-\d{2}$/.test(data.purchase_date)
-                    ? data.purchase_date
-                    : new Date().toISOString().slice(0, 10),
-                purchaseTime: data.purchase_time || undefined,
-                currency: data.currency || 'INR',
-                subtotal,
-                discount,
-                taxAmount: tax,
-                totalAmount,
-                paymentMethod: data.payment_method || undefined,
-                invoiceNumber: data.invoice_number || undefined,
-                items,
-                suggestedCategory: finalCategory,
-                categoryReasoning:
-                  data.category_reasoning || itemAware.reasoning,
-                extractionSource: 'gemini-vision',
-                confidence: {
-                  merchantName: Number(data.confidence?.merchant_name ?? 0.9),
-                  totalAmount: Number(data.confidence?.total_amount ?? 0.9),
-                  purchaseDate: Number(data.confidence?.purchase_date ?? 0.9),
-                },
-                needsReview,
-                warnings,
-              };
-
-              console.log(
-                `[RECEIPT_SCAN_DIAGNOSTIC] Stage: complete | Merchant: "${result.merchantName}" | Total: ${result.totalAmount} ${result.currency} | Items: ${result.items.length} | NeedsReview: ${result.needsReview} | TotalTime: ${Date.now() - startTime}ms`
-              );
-
-              return NextResponse.json({ data: result });
-            } else {
-              console.warn(
-                `[RECEIPT_SCAN_DIAGNOSTIC] Stage: validation_error | Schema errors:`,
-                validated.error.errors
-              );
-            }
-          }
-        } else {
-          const errorBody = await geminiRes.text();
-          console.warn(
-            `[RECEIPT_SCAN_DIAGNOSTIC] Stage: ai_error | HTTP ${geminiRes.status}: ${errorBody.slice(0, 250)}`
-          );
-        }
-      } catch (aiNetworkErr: any) {
-        console.warn(
-          `[RECEIPT_SCAN_DIAGNOSTIC] Stage: ai_network_exception | ${aiNetworkErr?.message}`
+    if (subtotal !== undefined && totalAmount > 0) {
+      const expected = roundMoney(subtotal - (discount || 0) + (tax || 0));
+      const diff = Math.abs(expected - totalAmount);
+      if (diff > 2.0) {
+        needsReview = true;
+        warnings.push(
+          `Arithmetic check: Subtotal (${subtotal}) - Discount (${discount || 0}) + Tax (${tax || 0}) = ${expected}, but extracted total is ${totalAmount}. Please verify.`
         );
       }
     }
 
-    // FALLBACK: Structured Receipt Intelligence Parser (for OCR text or sample testing)
-    currentStage = 'fallback_ocr_parser';
+    if (totalAmount <= 0) {
+      needsReview = true;
+      warnings.push(
+        'Extracted total amount is 0 or unverified. Please check and enter the total.'
+      );
+    }
+
+    const result: ScannedReceiptExtraction = {
+      isValidReceipt: totalAmount > 0 || items.length > 0,
+      qualityWarning: warnings.length > 0 ? warnings[0] : undefined,
+      receiptHash,
+      merchantName: String(data.merchant_name || '').trim(),
+      transactionDate:
+        data.purchase_date && /^\d{4}-\d{2}-\d{2}$/.test(data.purchase_date)
+          ? data.purchase_date
+          : new Date().toISOString().slice(0, 10),
+      purchaseTime: data.purchase_time || undefined,
+      currency: data.currency || 'INR',
+      subtotal,
+      discount,
+      taxAmount: tax,
+      totalAmount,
+      paymentMethod: data.payment_method || undefined,
+      invoiceNumber: data.invoice_number || undefined,
+      items,
+      suggestedCategory: finalCategory,
+      categoryReasoning: data.category_reasoning || itemAware.reasoning,
+      extractionSource: 'gemini-vision',
+      confidence: {
+        merchantName: Number(data.confidence?.merchant_name ?? 0.9),
+        totalAmount: Number(data.confidence?.total_amount ?? 0.9),
+        purchaseDate: Number(data.confidence?.purchase_date ?? 0.9),
+      },
+      needsReview,
+      warnings,
+    };
+
     console.log(
-      `[RECEIPT_SCAN_DIAGNOSTIC] Stage: fallback_ocr_parser | Text length: ${ocrTextFallback.length}`
+      `[RECEIPT_SCAN_DIAGNOSTIC] Stage: complete | Merchant: "${result.merchantName}" | Total: ${result.totalAmount} ${result.currency} | Items: ${result.items.length} | NeedsReview: ${result.needsReview} | TotalTime: ${Date.now() - startTime}ms`
     );
-    const extraction = parseRawReceiptText(ocrTextFallback, receiptHash);
-    console.log(
-      `[RECEIPT_SCAN_DIAGNOSTIC] Stage: complete_fallback | Merchant: "${extraction.merchantName}" | Total: ${extraction.totalAmount} | NeedsReview: ${extraction.needsReview} | TotalTime: ${Date.now() - startTime}ms`
-    );
-    return NextResponse.json({ data: extraction });
+
+    return NextResponse.json({ data: result });
   } catch (error: any) {
     console.error(
       `[RECEIPT_SCAN_DIAGNOSTIC] Fatal error at stage "${currentStage}":`,

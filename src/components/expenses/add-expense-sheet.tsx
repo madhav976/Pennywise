@@ -27,6 +27,7 @@ import {
 } from '@/lib/camera-utils';
 import { formatCurrency, roundMoney } from '@/lib/money';
 import { apiFetch } from '@/lib/api-client';
+import { BYOK_GEMINI_HEADER_NAME } from '@/lib/ai-byok';
 import { registerModalCloseHandler } from '@/lib/capacitor-runtime';
 import { MobileBottomSheet, PwIcon, PwSpinner } from '@/components/ui/pw-icon';
 import {
@@ -60,6 +61,8 @@ export function AddExpenseSheet() {
     initialTransactionDate,
     openAddFlow,
     closeAddFlow,
+    openSettingsSheet,
+    loadActiveByokKey,
     addTransaction,
     createAccount,
     isReceiptHashDuplicate,
@@ -71,6 +74,7 @@ export function AddExpenseSheet() {
   const [isScanning, setIsScanning] = useState(false);
   const [scanStageText, setScanStageText] = useState('');
   const [scanError, setScanError] = useState<string | null>(null);
+  const [scanErrorCode, setScanErrorCode] = useState<string | null>(null);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [capturedFile, setCapturedFile] = useState<File | null>(null);
   const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string | null>(null);
@@ -378,6 +382,7 @@ export function AddExpenseSheet() {
 
   async function processUploadedFile(file: File) {
     setScanError(null);
+    setScanErrorCode(null);
     setFormError(null);
 
     if (!file.type.startsWith('image/')) {
@@ -401,13 +406,22 @@ export function AddExpenseSheet() {
       const formData = new FormData();
       formData.append('receipt', file);
 
+      const userGeminiKey = await loadActiveByokKey('gemini');
+      const requestHeaders: Record<string, string> | undefined = userGeminiKey
+        ? { [BYOK_GEMINI_HEADER_NAME]: userGeminiKey }
+        : undefined;
+
       const res = await apiFetch('/api/receipts/scan', {
         method: 'POST',
+        headers: requestHeaders,
         body: formData,
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok || json.error) {
+        if (typeof json?.code === 'string') {
+          setScanErrorCode(json.code);
+        }
         throw new Error(json.error || 'Failed to process receipt.');
       }
 
@@ -771,15 +785,31 @@ export function AddExpenseSheet() {
           {scanError && (
             <div className="p-3.5 rounded-2xl bg-[#FFEFEF] border border-[#F5C2C7] text-xs text-[#B42318] flex items-start gap-2.5 animate-fadeIn">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <div className="space-y-1.5">
-                <p className="font-medium">{scanError}</p>
-                <button
-                  type="button"
-                  onClick={() => openAddFlow('manual')}
-                  className="underline font-semibold"
-                >
-                  Switch to manual entry →
-                </button>
+              <div className="space-y-2">
+                <p className="font-medium leading-relaxed">{scanError}</p>
+                <div className="flex flex-wrap items-center gap-3">
+                  {(scanErrorCode === 'MISSING_KEY' ||
+                    scanErrorCode === 'INVALID_KEY' ||
+                    scanErrorCode === 'QUOTA_EXCEEDED') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleClose();
+                        openSettingsSheet();
+                      }}
+                      className="px-3 py-1.5 rounded-full bg-[#191B19] text-[#DFFF52] text-[11px] font-semibold active:scale-95 transition-transform"
+                    >
+                      Configure Gemini Key in Settings →
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openAddFlow('manual')}
+                    className="underline font-semibold"
+                  >
+                    Switch to manual entry →
+                  </button>
+                </div>
               </div>
             </div>
           )}
