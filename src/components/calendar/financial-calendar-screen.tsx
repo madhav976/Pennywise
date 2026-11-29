@@ -53,8 +53,6 @@ import {
 } from '@/types/pennywise';
 import { MobileBottomSheet, PwSpinner } from '@/components/ui/pw-icon';
 
-type AgendaScope = 'selected_day' | 'month';
-
 function getDotColorClass(dotKind: CalendarEventDotKind): string {
   switch (dotKind) {
     case 'due_or_expense':
@@ -139,7 +137,6 @@ export function FinancialCalendarScreen() {
   const [monthDirection, setMonthDirection] = useState<1 | -1>(1);
   const [selectedDate, setSelectedDate] = useState(today);
   const [isAgendaExpanded, setIsAgendaExpanded] = useState(false);
-  const [agendaScope, setAgendaScope] = useState<AgendaScope>('selected_day');
   const [filterMode, setFilterMode] = useState<CalendarFilterMode>('all');
 
   // Actionable recurring item modal state
@@ -384,21 +381,6 @@ export function FinancialCalendarScreen() {
   );
   const selectedDaySummary = monthData.daySummaries[selectedDate];
 
-  // Grouped days for "Month Agenda" view (selected day surfaced cleanly if it has items, plus all active month dates)
-  const monthAgendaGroups = useMemo(() => {
-    const groups: Array<{ date: string; items: FinancialCalendarItem[] }> = [];
-    for (const date of monthData.monthDatesWithItems) {
-      const filtered = filterCalendarItems(
-        monthData.itemsByDate[date] || [],
-        filterMode
-      );
-      if (filtered.length > 0) {
-        groups.push({ date, items: filtered });
-      }
-    }
-    return groups;
-  }, [monthData.monthDatesWithItems, monthData.itemsByDate, filterMode]);
-
   const filterOptions: Array<{ id: CalendarFilterMode; label: string }> = [
     { id: 'all', label: 'All' },
     { id: 'due_scheduled', label: 'Due & Scheduled' },
@@ -410,7 +392,7 @@ export function FinancialCalendarScreen() {
 
   return (
     <LazyMotion features={domAnimation}>
-      <div className="space-y-3.5 pb-14">
+      <div className="space-y-3.5 pb-2">
         {/* Top Header */}
         <header className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -726,32 +708,24 @@ export function FinancialCalendarScreen() {
               </span>
             </button>
 
-            {/* Scope Switcher: Selected Day vs. All Month Activity */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex p-1 rounded-full bg-[#F5F7F3] border border-[#E7EBE5]">
-                <button
-                  type="button"
-                  onClick={() => setAgendaScope('selected_day')}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
-                    agendaScope === 'selected_day'
-                      ? 'bg-[#191B19] text-[#DFFF52] shadow-xs'
-                      : 'text-[#777F77] hover:text-[#191B19]'
-                  }`}
-                >
-                  Selected Day
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAgendaScope('month')}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
-                    agendaScope === 'month'
-                      ? 'bg-[#191B19] text-[#DFFF52] shadow-xs'
-                      : 'text-[#777F77] hover:text-[#191B19]'
-                  }`}
-                >
-                  Month Agenda ({monthData.monthTotals.eventCount})
-                </button>
-              </div>
+            {/* Selected Day Badge + Right-Aligned Quick Add (+) Button */}
+            <div className="flex items-center justify-between gap-3">
+              <span className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-[#191B19] text-[#DFFF52] text-[11px] font-semibold shadow-xs">
+                Selected Day
+              </span>
+
+              <m.button
+                type="button"
+                onClick={openQuickAddSheet}
+                aria-label={`Quick add for ${formatCalendarDateShort(selectedDate)}`}
+                title={`Add transaction or recurring payment for ${formatCalendarDateShort(selectedDate)}`}
+                whileHover={prefersReducedMotion ? undefined : { scale: 1.05 }}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.93 }}
+                transition={{ duration: prefersReducedMotion ? 0.01 : 0.14 }}
+                className="w-9 h-9 rounded-full bg-[#191B19] hover:bg-[#252825] text-[#DFFF52] border border-[#2F332F] shadow-xs flex items-center justify-center shrink-0 transition-colors"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+              </m.button>
             </div>
 
             {/* Lightweight Filter Pills */}
@@ -789,7 +763,7 @@ export function FinancialCalendarScreen() {
                   />
                 ))}
               </div>
-            ) : agendaScope === 'selected_day' ? (
+            ) : (
               <div className="space-y-3">
                 {/* Selected Date Heading + Daily Summary */}
                 <div className="space-y-2">
@@ -886,25 +860,14 @@ export function FinancialCalendarScreen() {
                           Show All
                         </button>
                       ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={openQuickAddSheet}
-                            className="px-3.5 py-1.5 rounded-full bg-[#191B19] text-[#DFFF52] text-xs font-semibold inline-flex items-center gap-1"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>Add for This Date</span>
-                          </button>
-                          {monthData.monthTotals.eventCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setAgendaScope('month')}
-                              className="px-3.5 py-1.5 rounded-full bg-white border border-[#E7EBE5] text-xs font-semibold text-[#191B19]"
-                            >
-                              View Month ({monthData.monthTotals.eventCount})
-                            </button>
-                          )}
-                        </>
+                        <button
+                          type="button"
+                          onClick={openQuickAddSheet}
+                          className="px-3.5 py-1.5 rounded-full bg-[#191B19] text-[#DFFF52] text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add for This Date</span>
+                        </button>
                       )}
                     </div>
                   </div>
@@ -923,90 +886,9 @@ export function FinancialCalendarScreen() {
                   </div>
                 )}
               </div>
-            ) : (
-              /* Month Agenda View: Chronological Grouped Days (Reference Frame 2/3) */
-              <div className="space-y-4">
-                {monthAgendaGroups.length === 0 ? (
-                  <div className="py-8 px-4 rounded-2xl bg-[#F5F7F3]/75 border border-dashed border-[#D8DFD4] text-center space-y-2.5">
-                    <div className="w-10 h-10 rounded-2xl bg-white border border-[#E7EBE5] flex items-center justify-center text-[#777F77] mx-auto">
-                      <CalendarIcon className="w-5 h-5" />
-                    </div>
-                    <p className="text-xs font-semibold text-[#191B19]">
-                      No events recorded for {monthData.monthLabel}
-                    </p>
-                    <p className="text-[11px] text-[#777F77]">
-                      Scheduled bills, completed transactions, and goal milestones will appear here automatically.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={openQuickAddSheet}
-                      className="px-4 py-2 rounded-full bg-[#191B19] text-[#DFFF52] text-xs font-semibold inline-flex items-center gap-1"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add Financial Entry</span>
-                    </button>
-                  </div>
-                ) : (
-                  monthAgendaGroups.map((group) => {
-                    const isSelectedGroup = group.date === selectedDate;
-                    return (
-                      <div key={group.date} className="space-y-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedDate(group.date);
-                            setAgendaScope('selected_day');
-                          }}
-                          className="w-full flex items-center justify-between gap-2 text-left"
-                        >
-                          <span
-                            className={`text-xs font-bold ${
-                              isSelectedGroup
-                                ? 'text-[#191B19]'
-                                : 'text-[#5A625A]'
-                            }`}
-                          >
-                            {formatAgendaDayHeading(group.date, today)}
-                          </span>
-                          <span className="text-[10px] font-medium text-[#777F77]">
-                            {group.items.length}{' '}
-                            {group.items.length === 1 ? 'item' : 'items'}
-                          </span>
-                        </button>
-                        <div className="space-y-2">
-                          {group.items.map((item, idx) => (
-                            <CalendarAgendaCard
-                              key={item.id}
-                              item={item}
-                              currency={currency}
-                              index={idx}
-                              prefersReducedMotion={Boolean(
-                                prefersReducedMotion
-                              )}
-                              onClick={() => handleCardClick(item)}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
             )}
           </div>
         </section>
-
-        {/* Floating Quick-Add (+) Action Button anchored cleanly above bottom nav */}
-        <div className="fixed bottom-[calc(5.75rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-4 flex justify-end pointer-events-none z-30">
-          <button
-            type="button"
-            onClick={openQuickAddSheet}
-            aria-label={`Quick add for ${selectedDate}`}
-            className="pointer-events-auto w-12 h-12 rounded-full bg-[#191B19] hover:bg-[#252825] text-[#DFFF52] border border-[#2F332F] shadow-pw-elevated flex items-center justify-center active:scale-95 transition-transform"
-          >
-            <Plus className="w-5 h-5 stroke-[2.5]" />
-          </button>
-        </div>
 
         {/* RECURRING PAYMENT ACTION SHEET (MARK PAID / SKIP / MANAGE) */}
         <MobileBottomSheet
