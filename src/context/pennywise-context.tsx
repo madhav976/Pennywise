@@ -14,19 +14,31 @@ import {
   Account,
   AccountTransfer,
   AccountType,
+  DerivedRecurringOccurrence,
   ExpenseCategoryName,
   GoalContribution,
   MonthlyAnalyticsSummary,
   ReceiptItemInput,
   ReceiptRecord,
   RecurringContribution,
+  RecurringExpenseFrequency,
+  RecurringExpenseSchedule,
   RecurringFrequency,
+  RecurringPaymentKind,
+  RecurringPaymentOccurrence,
+  RecurringScheduleStatus,
   SavingsGoal,
   Transaction,
   TransactionCategoryName,
   TransactionType,
   UserProfile,
 } from '@/types/pennywise';
+import {
+  computeNextDueDate,
+  deriveOccurrencesInRange,
+  getLocalTodayDateString,
+  validateRecurringScheduleInput,
+} from '@/lib/recurring-schedule';
 import {
   advanceDateByFrequency,
   canSafelyDeleteAccount,
@@ -110,6 +122,8 @@ interface PennywiseContextValue {
   goals: SavingsGoal[];
   contributions: GoalContribution[];
   recurringRules: RecurringContribution[];
+  recurringSchedules: RecurringExpenseSchedule[];
+  recurringOccurrences: RecurringPaymentOccurrence[];
   monthlyAnalytics: MonthlyAnalyticsSummary;
   toasts: ToastMessage[];
   dismissToast: (id: string) => void;
@@ -263,6 +277,71 @@ interface PennywiseContextValue {
   ) => Promise<{ ok: boolean; error?: string }>;
   deleteRecurringContribution: (ruleId: string) => Promise<{ ok: boolean; error?: string }>;
   processDueRecurringContributions: () => Promise<{ processedCount: number }>;
+
+  // Module 5: Recurring Expenses & Subscriptions (shared model for Financial Calendar)
+  getRecurringOccurrencesInRange: (
+    rangeStart: string,
+    rangeEnd: string,
+    today?: string
+  ) => DerivedRecurringOccurrence[];
+  createRecurringSchedule: (input: {
+    name: string;
+    amount: number;
+    category: ExpenseCategoryName;
+    accountId: string;
+    frequency: RecurringExpenseFrequency;
+    kind?: RecurringPaymentKind;
+    startDate: string;
+    endDate?: string;
+    notes?: string;
+  }) => Promise<{ ok: boolean; error?: string; schedule?: RecurringExpenseSchedule }>;
+  updateRecurringSchedule: (
+    id: string,
+    updates: {
+      name?: string;
+      amount?: number;
+      category?: ExpenseCategoryName;
+      accountId?: string;
+      frequency?: RecurringExpenseFrequency;
+      kind?: RecurringPaymentKind;
+      startDate?: string;
+      endDate?: string | null;
+      notes?: string | null;
+      status?: RecurringScheduleStatus;
+    }
+  ) => Promise<{ ok: boolean; error?: string; schedule?: RecurringExpenseSchedule }>;
+  setRecurringScheduleStatus: (
+    id: string,
+    status: RecurringScheduleStatus
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteRecurringSchedule: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  markRecurringOccurrencePaid: (
+    scheduleId: string,
+    input?: {
+      scheduledDate?: string;
+      paidDate?: string;
+      amount?: number;
+      accountId?: string;
+      recordTransaction?: boolean;
+      notes?: string;
+    }
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    alreadyProcessed?: boolean;
+    occurrence?: RecurringPaymentOccurrence;
+  }>;
+  skipRecurringOccurrence: (
+    scheduleId: string,
+    input?: {
+      scheduledDate?: string;
+      notes?: string;
+    }
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    alreadyProcessed?: boolean;
+  }>;
 }
 
 const PennywiseContext = createContext<PennywiseContextValue | null>(null);
@@ -2041,6 +2120,648 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user, ledger.recurringRules, processDueRecurringContributions]);
 
+  // ---------------------------------------------------------------------------
+  // MODULE 5: RECURRING EXPENSES & SUBSCRIPTIONS
+  // ---------------------------------------------------------------------------
+  const getRecurringOccurrencesInRange = useCallback(
+    (
+      rangeStart: string,
+      rangeEnd: string,
+      today: string = getLocalTodayDateString()
+    ): DerivedRecurringOccurrence[] => {
+      return deriveOccurrencesInRange({
+        schedules: ledger.recurringSchedules,
+        persistedOccurrences: ledger.recurringOccurrences,
+        rangeStart,
+        rangeEnd,
+        today,
+      });
+    },
+    [ledger.recurringSchedules, ledger.recurringOccurrences]
+  );
+
+  const createRecurringSchedule = useCallback(
+    async (input: {
+      name: string;
+      amount: number;
+      category: ExpenseCategoryName;
+      accountId: string;
+      frequency: RecurringExpenseFrequency;
+      kind?: RecurringPaymentKind;
+      startDate: string;
+      endDate?: string;
+      notes?: string;
+    }): Promise<{
+      ok: boolean;
+      error?: string;
+      schedule?: RecurringExpenseSchedule;
+    }> => {
+      if (!user) return { ok: false, error: 'Please sign in first.' };
+
+      const validation = validateRecurringScheduleInput(input);
+      if (!validation.valid || !validation.normalized) {
+        return { ok: false, error: validation.error };
+      }
+
+      const normalized = validation.normalized;
+      const account = ledger.accounts.find((a) => a.id === normalized.accountId);
+      if (!account) {
+        return { ok: false, error: 'Selected account not found.' };
+      }
+
+      if (isSupabaseConnected) {
+        try {
+          const res = await apiFetch('/api/recurring', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(normalized),
+          });
+          const json = await res.json();
+          if (!res.ok || !json.success || !json.data) {
+            const msg = json.error || 'Failed to save recurring payment.';
+            showToast('error', 'Could not create schedule', msg);
+            return { ok: false, error: msg };
+          }
+          const created = json.data as RecurringExpenseSchedule;
+          persistLedger(user.id, {
+            ...ledger,
+            recurringSchedules: [created, ...ledger.recurringSchedules],
+          });
+          showToast('success', 'Recurring schedule created', created.name);
+          return { ok: true, schedule: created };
+        } catch (err: any) {
+          const msg =
+            err?.message?.includes('fetch') || err?.name === 'TypeError'
+              ? 'You appear to be offline. Connect to save recurring schedules.'
+              : err?.message || 'Network error while creating recurring schedule.';
+          showToast('error', 'Connection error', msg);
+          return { ok: false, error: msg };
+        }
+      }
+
+      const now = new Date().toISOString();
+      const nextDueDate = computeNextDueDate(
+        {
+          startDate: normalized.startDate,
+          endDate: normalized.endDate,
+          frequency: normalized.frequency,
+          status: 'active',
+        },
+        []
+      );
+
+      const newSchedule: RecurringExpenseSchedule = {
+        id: generateId('rsched'),
+        userId: user.id,
+        accountId: normalized.accountId,
+        name: normalized.name,
+        amount: normalized.amount,
+        category: normalized.category,
+        frequency: normalized.frequency,
+        kind: normalized.kind,
+        startDate: normalized.startDate,
+        endDate: normalized.endDate,
+        nextDueDate: nextDueDate || undefined,
+        status: 'active',
+        notes: normalized.notes,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      persistLedger(user.id, {
+        ...ledger,
+        recurringSchedules: [newSchedule, ...ledger.recurringSchedules],
+      });
+      showToast('success', 'Recurring schedule created', newSchedule.name);
+      return { ok: true, schedule: newSchedule };
+    },
+    [user, ledger, isSupabaseConnected, persistLedger, showToast]
+  );
+
+  const updateRecurringSchedule = useCallback(
+    async (
+      id: string,
+      updates: {
+        name?: string;
+        amount?: number;
+        category?: ExpenseCategoryName;
+        accountId?: string;
+        frequency?: RecurringExpenseFrequency;
+        kind?: RecurringPaymentKind;
+        startDate?: string;
+        endDate?: string | null;
+        notes?: string | null;
+        status?: RecurringScheduleStatus;
+      }
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      schedule?: RecurringExpenseSchedule;
+    }> => {
+      if (!user) return { ok: false, error: 'Please sign in first.' };
+
+      const existing = ledger.recurringSchedules.find((s) => s.id === id);
+      if (!existing) {
+        return { ok: false, error: 'Recurring schedule not found.' };
+      }
+
+      const mergedStatus = updates.status ?? existing.status;
+      const mergedValidation = validateRecurringScheduleInput({
+        name: updates.name !== undefined ? updates.name : existing.name,
+        amount: updates.amount !== undefined ? updates.amount : existing.amount,
+        category:
+          updates.category !== undefined ? updates.category : existing.category,
+        accountId:
+          updates.accountId !== undefined
+            ? updates.accountId
+            : existing.accountId,
+        frequency:
+          updates.frequency !== undefined
+            ? updates.frequency
+            : existing.frequency,
+        kind: updates.kind !== undefined ? updates.kind : existing.kind,
+        startDate:
+          updates.startDate !== undefined
+            ? updates.startDate
+            : existing.startDate,
+        endDate:
+          updates.endDate !== undefined ? updates.endDate : existing.endDate,
+        notes: updates.notes !== undefined ? updates.notes : existing.notes,
+      });
+
+      if (!mergedValidation.valid || !mergedValidation.normalized) {
+        return { ok: false, error: mergedValidation.error };
+      }
+
+      if (isSupabaseConnected) {
+        try {
+          const res = await apiFetch(`/api/recurring/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ...mergedValidation.normalized,
+              endDate: mergedValidation.normalized.endDate ?? null,
+              notes: mergedValidation.normalized.notes ?? null,
+              status: mergedStatus,
+            }),
+          });
+          const json = await res.json();
+          if (!res.ok || !json.success || !json.data) {
+            const msg = json.error || 'Failed to update recurring schedule.';
+            showToast('error', 'Update failed', msg);
+            return { ok: false, error: msg };
+          }
+          const updated = json.data as RecurringExpenseSchedule;
+          persistLedger(user.id, {
+            ...ledger,
+            recurringSchedules: ledger.recurringSchedules.map((s) =>
+              s.id === id ? updated : s
+            ),
+          });
+          showToast('success', 'Recurring schedule updated', updated.name);
+          return { ok: true, schedule: updated };
+        } catch (err: any) {
+          const msg =
+            err?.message?.includes('fetch') || err?.name === 'TypeError'
+              ? 'You appear to be offline. Connect to update recurring schedules.'
+              : err?.message || 'Network error while updating schedule.';
+          showToast('error', 'Connection error', msg);
+          return { ok: false, error: msg };
+        }
+      }
+
+      const normalized = mergedValidation.normalized;
+      const scheduleOccurrences = ledger.recurringOccurrences.filter(
+        (o) => o.scheduleId === id
+      );
+      const recalculatedNextDue = computeNextDueDate(
+        {
+          startDate: normalized.startDate,
+          endDate: normalized.endDate,
+          frequency: normalized.frequency,
+          status: mergedStatus,
+        },
+        scheduleOccurrences
+      );
+
+      const updated: RecurringExpenseSchedule = {
+        ...existing,
+        name: normalized.name,
+        amount: normalized.amount,
+        category: normalized.category,
+        accountId: normalized.accountId,
+        frequency: normalized.frequency,
+        kind: normalized.kind,
+        startDate: normalized.startDate,
+        endDate: normalized.endDate,
+        notes: normalized.notes,
+        status: mergedStatus,
+        nextDueDate: recalculatedNextDue || undefined,
+        updatedAt: new Date().toISOString(),
+      };
+
+      persistLedger(user.id, {
+        ...ledger,
+        recurringSchedules: ledger.recurringSchedules.map((s) =>
+          s.id === id ? updated : s
+        ),
+      });
+      showToast('success', 'Recurring schedule updated', updated.name);
+      return { ok: true, schedule: updated };
+    },
+    [user, ledger, isSupabaseConnected, persistLedger, showToast]
+  );
+
+  const setRecurringScheduleStatus = useCallback(
+    async (
+      id: string,
+      status: RecurringScheduleStatus
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const res = await updateRecurringSchedule(id, { status });
+      return { ok: res.ok, error: res.error };
+    },
+    [updateRecurringSchedule]
+  );
+
+  const deleteRecurringSchedule = useCallback(
+    async (id: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!user) return { ok: false, error: 'Please sign in first.' };
+
+      if (isSupabaseConnected) {
+        try {
+          const res = await apiFetch(`/api/recurring/${id}`, {
+            method: 'DELETE',
+          });
+          const json = await res.json();
+          if (!res.ok || !json.success) {
+            const msg = json.error || 'Failed to delete recurring schedule.';
+            showToast('error', 'Delete failed', msg);
+            return { ok: false, error: msg };
+          }
+        } catch (err: any) {
+          const msg =
+            err?.message?.includes('fetch') || err?.name === 'TypeError'
+              ? 'You appear to be offline. Connect to delete recurring schedules.'
+              : err?.message || 'Network error while deleting schedule.';
+          showToast('error', 'Connection error', msg);
+          return { ok: false, error: msg };
+        }
+      }
+
+      persistLedger(user.id, {
+        ...ledger,
+        recurringSchedules: ledger.recurringSchedules.filter((s) => s.id !== id),
+        recurringOccurrences: ledger.recurringOccurrences.filter(
+          (o) => o.scheduleId !== id
+        ),
+      });
+      showToast('info', 'Recurring schedule deleted');
+      return { ok: true };
+    },
+    [user, ledger, isSupabaseConnected, persistLedger, showToast]
+  );
+
+  const markRecurringOccurrencePaid = useCallback(
+    async (
+      scheduleId: string,
+      input?: {
+        scheduledDate?: string;
+        paidDate?: string;
+        amount?: number;
+        accountId?: string;
+        recordTransaction?: boolean;
+        notes?: string;
+      }
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      alreadyProcessed?: boolean;
+      occurrence?: RecurringPaymentOccurrence;
+    }> => {
+      if (!user) return { ok: false, error: 'Please sign in first.' };
+
+      const schedule = ledger.recurringSchedules.find((s) => s.id === scheduleId);
+      if (!schedule) {
+        return { ok: false, error: 'Recurring schedule not found.' };
+      }
+      if (schedule.status === 'cancelled') {
+        return {
+          ok: false,
+          error: 'Cancelled schedules cannot record new payments.',
+        };
+      }
+
+      const scheduleOccurrences = ledger.recurringOccurrences.filter(
+        (o) => o.scheduleId === scheduleId
+      );
+      const targetScheduledDate =
+        input?.scheduledDate ||
+        schedule.nextDueDate ||
+        computeNextDueDate(schedule, scheduleOccurrences);
+
+      if (!targetScheduledDate) {
+        return {
+          ok: false,
+          error: 'No upcoming or due payment occurrence available.',
+        };
+      }
+
+      const targetAccountId = input?.accountId || schedule.accountId;
+      const effectiveAmount = roundMoney(input?.amount ?? schedule.amount);
+      if (!Number.isFinite(effectiveAmount) || effectiveAmount <= 0) {
+        return { ok: false, error: 'Payment amount must be greater than zero.' };
+      }
+      const recordTransaction = input?.recordTransaction !== false;
+      const effectivePaidDate = input?.paidDate || getLocalTodayDateString();
+
+      if (isSupabaseConnected) {
+        try {
+          const res = await apiFetch(`/api/recurring/${scheduleId}/occurrences`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'mark_paid',
+              scheduledDate: targetScheduledDate,
+              paidDate: effectivePaidDate,
+              amount: effectiveAmount,
+              accountId: targetAccountId,
+              recordTransaction,
+              notes: input?.notes,
+            }),
+          });
+          const json = await res.json();
+          if (!res.ok || !json.success || !json.data) {
+            const msg = json.error || 'Failed to mark payment as paid.';
+            showToast('error', 'Payment failed', msg);
+            return { ok: false, error: msg };
+          }
+
+          const updatedSchedule = json.data.schedule as RecurringExpenseSchedule;
+          const savedOccurrence = json.data
+            .occurrence as RecurringPaymentOccurrence;
+          const createdTx = json.data.transaction as Transaction | null;
+
+          const nextTransactions =
+            createdTx &&
+            !ledger.transactions.some((t) => t.id === createdTx.id)
+              ? [createdTx, ...ledger.transactions]
+              : ledger.transactions;
+
+          const nextOccurrences = [
+            savedOccurrence,
+            ...ledger.recurringOccurrences.filter(
+              (o) => o.id !== savedOccurrence.id
+            ),
+          ];
+
+          persistLedger(user.id, {
+            ...ledger,
+            transactions: nextTransactions,
+            recurringSchedules: ledger.recurringSchedules.map((s) =>
+              s.id === scheduleId ? updatedSchedule : s
+            ),
+            recurringOccurrences: nextOccurrences,
+          });
+
+          if (json.alreadyProcessed) {
+            showToast('info', 'Payment already recorded', schedule.name);
+          } else {
+            showToast(
+              'success',
+              'Payment marked as paid',
+              createdTx
+                ? `${schedule.name} recorded in Transactions`
+                : schedule.name
+            );
+          }
+
+          return {
+            ok: true,
+            alreadyProcessed: Boolean(json.alreadyProcessed),
+            occurrence: savedOccurrence,
+          };
+        } catch (err: any) {
+          const msg =
+            err?.message?.includes('fetch') || err?.name === 'TypeError'
+              ? 'You appear to be offline. Connect to record this payment.'
+              : err?.message || 'Network error while marking payment as paid.';
+          showToast('error', 'Connection error', msg);
+          return { ok: false, error: msg };
+        }
+      }
+
+      // Offline/local-only demo mode fallback with identical idempotency guarantees
+      const existingForDate = scheduleOccurrences.find(
+        (o) => o.scheduledDate === targetScheduledDate
+      );
+      if (existingForDate?.status === 'completed') {
+        showToast('info', 'Payment already recorded', schedule.name);
+        return {
+          ok: true,
+          alreadyProcessed: true,
+          occurrence: existingForDate,
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      let createdTx: Transaction | null = null;
+      if (recordTransaction) {
+        createdTx = {
+          id: generateId('tx'),
+          userId: user.id,
+          accountId: targetAccountId,
+          title: schedule.name,
+          amount: effectiveAmount,
+          transactionType: 'expense',
+          category: schedule.category,
+          transactionDate: effectivePaidDate,
+          notes: input?.notes
+            ? `${input.notes.trim()} (Recurring due ${targetScheduledDate})`
+            : `Recurring ${schedule.frequency} payment (due ${targetScheduledDate})`,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+      }
+
+      const savedOccurrence: RecurringPaymentOccurrence = {
+        id: existingForDate?.id || generateId('rocc'),
+        userId: user.id,
+        scheduleId,
+        accountId: targetAccountId,
+        scheduledDate: targetScheduledDate,
+        amount: effectiveAmount,
+        status: 'completed',
+        paidAt: nowIso,
+        transactionId: createdTx?.id,
+        notes: input?.notes?.trim() || undefined,
+        createdAt: existingForDate?.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+
+      const nextOccurrences = [
+        savedOccurrence,
+        ...ledger.recurringOccurrences.filter((o) => o.id !== savedOccurrence.id),
+      ];
+      const recalculatedNextDue = computeNextDueDate(
+        schedule,
+        nextOccurrences.filter((o) => o.scheduleId === scheduleId)
+      );
+
+      const updatedSchedule: RecurringExpenseSchedule = {
+        ...schedule,
+        lastPaidAt: nowIso,
+        nextDueDate: recalculatedNextDue || undefined,
+        updatedAt: nowIso,
+      };
+
+      persistLedger(user.id, {
+        ...ledger,
+        transactions: createdTx
+          ? [createdTx, ...ledger.transactions]
+          : ledger.transactions,
+        recurringSchedules: ledger.recurringSchedules.map((s) =>
+          s.id === scheduleId ? updatedSchedule : s
+        ),
+        recurringOccurrences: nextOccurrences,
+      });
+
+      showToast('success', 'Payment marked as paid', schedule.name);
+      return { ok: true, alreadyProcessed: false, occurrence: savedOccurrence };
+    },
+    [user, ledger, isSupabaseConnected, persistLedger, showToast]
+  );
+
+  const skipRecurringOccurrence = useCallback(
+    async (
+      scheduleId: string,
+      input?: {
+        scheduledDate?: string;
+        notes?: string;
+      }
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      alreadyProcessed?: boolean;
+    }> => {
+      if (!user) return { ok: false, error: 'Please sign in first.' };
+
+      const schedule = ledger.recurringSchedules.find((s) => s.id === scheduleId);
+      if (!schedule) {
+        return { ok: false, error: 'Recurring schedule not found.' };
+      }
+
+      const scheduleOccurrences = ledger.recurringOccurrences.filter(
+        (o) => o.scheduleId === scheduleId
+      );
+      const targetScheduledDate =
+        input?.scheduledDate ||
+        schedule.nextDueDate ||
+        computeNextDueDate(schedule, scheduleOccurrences);
+
+      if (!targetScheduledDate) {
+        return { ok: false, error: 'No upcoming occurrence to skip.' };
+      }
+
+      if (isSupabaseConnected) {
+        try {
+          const res = await apiFetch(`/api/recurring/${scheduleId}/occurrences`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'skip',
+              scheduledDate: targetScheduledDate,
+              recordTransaction: false,
+              notes: input?.notes,
+            }),
+          });
+          const json = await res.json();
+          if (!res.ok || !json.success || !json.data) {
+            const msg = json.error || 'Failed to skip payment occurrence.';
+            showToast('error', 'Skip failed', msg);
+            return { ok: false, error: msg };
+          }
+
+          const updatedSchedule = json.data.schedule as RecurringExpenseSchedule;
+          const savedOccurrence = json.data
+            .occurrence as RecurringPaymentOccurrence;
+
+          persistLedger(user.id, {
+            ...ledger,
+            recurringSchedules: ledger.recurringSchedules.map((s) =>
+              s.id === scheduleId ? updatedSchedule : s
+            ),
+            recurringOccurrences: [
+              savedOccurrence,
+              ...ledger.recurringOccurrences.filter(
+                (o) => o.id !== savedOccurrence.id
+              ),
+            ],
+          });
+          showToast('info', 'Occurrence skipped', schedule.name);
+          return {
+            ok: true,
+            alreadyProcessed: Boolean(json.alreadyProcessed),
+          };
+        } catch (err: any) {
+          const msg =
+            err?.message?.includes('fetch') || err?.name === 'TypeError'
+              ? 'You appear to be offline. Connect to skip this occurrence.'
+              : err?.message || 'Network error while skipping occurrence.';
+          showToast('error', 'Connection error', msg);
+          return { ok: false, error: msg };
+        }
+      }
+
+      const existingForDate = scheduleOccurrences.find(
+        (o) => o.scheduledDate === targetScheduledDate
+      );
+      if (existingForDate?.status === 'skipped') {
+        return { ok: true, alreadyProcessed: true };
+      }
+
+      const nowIso = new Date().toISOString();
+      const savedOccurrence: RecurringPaymentOccurrence = {
+        id: existingForDate?.id || generateId('rocc'),
+        userId: user.id,
+        scheduleId,
+        accountId: schedule.accountId,
+        scheduledDate: targetScheduledDate,
+        amount: schedule.amount,
+        status: 'skipped',
+        notes: input?.notes?.trim() || undefined,
+        createdAt: existingForDate?.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+
+      const nextOccurrences = [
+        savedOccurrence,
+        ...ledger.recurringOccurrences.filter((o) => o.id !== savedOccurrence.id),
+      ];
+      const recalculatedNextDue = computeNextDueDate(
+        schedule,
+        nextOccurrences.filter((o) => o.scheduleId === scheduleId)
+      );
+
+      persistLedger(user.id, {
+        ...ledger,
+        recurringSchedules: ledger.recurringSchedules.map((s) =>
+          s.id === scheduleId
+            ? {
+                ...s,
+                nextDueDate: recalculatedNextDue || undefined,
+                updatedAt: nowIso,
+              }
+            : s
+        ),
+        recurringOccurrences: nextOccurrences,
+      });
+
+      showToast('info', 'Occurrence skipped', schedule.name);
+      return { ok: true, alreadyProcessed: false };
+    },
+    [user, ledger, isSupabaseConnected, persistLedger, showToast]
+  );
+
   const monthlyAnalytics = useMemo(
     () =>
       computeMonthlyAnalytics(
@@ -2070,6 +2791,8 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       goals: ledger.goals,
       contributions: ledger.contributions,
       recurringRules: ledger.recurringRules,
+      recurringSchedules: ledger.recurringSchedules,
+      recurringOccurrences: ledger.recurringOccurrences,
       monthlyAnalytics,
       toasts,
       dismissToast,
@@ -2105,6 +2828,13 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       toggleRecurringContribution,
       deleteRecurringContribution,
       processDueRecurringContributions,
+      getRecurringOccurrencesInRange,
+      createRecurringSchedule,
+      updateRecurringSchedule,
+      setRecurringScheduleStatus,
+      deleteRecurringSchedule,
+      markRecurringOccurrencePaid,
+      skipRecurringOccurrence,
     }),
     [
       user,
@@ -2149,6 +2879,13 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       toggleRecurringContribution,
       deleteRecurringContribution,
       processDueRecurringContributions,
+      getRecurringOccurrencesInRange,
+      createRecurringSchedule,
+      updateRecurringSchedule,
+      setRecurringScheduleStatus,
+      deleteRecurringSchedule,
+      markRecurringOccurrencePaid,
+      skipRecurringOccurrence,
     ]
   );
 

@@ -24,6 +24,8 @@ export async function GET() {
       goalsRes,
       contributionsRes,
       recurringRes,
+      recurringSchedulesRes,
+      recurringOccurrencesRes,
       profileRes,
     ] = await Promise.all([
       supabase
@@ -68,6 +70,17 @@ export async function GET() {
         .from('recurring_contributions')
         .select('*')
         .eq('user_id', user.id),
+      supabase
+        .from('recurring_schedules')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('recurring_payment_occurrences')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('scheduled_date', { ascending: false })
+        .order('created_at', { ascending: false }),
       supabase
         .from('profiles')
         .select('*')
@@ -205,6 +218,45 @@ export async function GET() {
       updatedAt: row.updated_at,
     }));
 
+    // Gracefully fall back to empty arrays if the recurring_expenses migration is not yet applied
+    const recurringSchedules = recurringSchedulesRes.error
+      ? []
+      : (recurringSchedulesRes.data || []).map((row) => ({
+          id: row.id,
+          userId: row.user_id,
+          accountId: row.account_id,
+          name: row.name,
+          amount: Number(row.amount),
+          category: row.category,
+          frequency: row.frequency,
+          kind: row.kind || 'subscription',
+          startDate: row.start_date,
+          endDate: row.end_date || undefined,
+          nextDueDate: row.next_due_date || undefined,
+          lastPaidAt: row.last_paid_at || undefined,
+          status: row.status,
+          notes: row.notes || undefined,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        }));
+
+    const recurringOccurrences = recurringOccurrencesRes.error
+      ? []
+      : (recurringOccurrencesRes.data || []).map((row) => ({
+          id: row.id,
+          userId: row.user_id,
+          scheduleId: row.schedule_id,
+          accountId: row.account_id,
+          scheduledDate: row.scheduled_date,
+          amount: Number(row.amount),
+          status: row.status,
+          paidAt: row.paid_at || undefined,
+          transactionId: row.transaction_id || undefined,
+          notes: row.notes || undefined,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        }));
+
     const profileData = profileRes.data;
 
     return NextResponse.json({
@@ -225,6 +277,8 @@ export async function GET() {
           goals,
           contributions,
           recurringRules,
+          recurringSchedules,
+          recurringOccurrences,
         },
       },
     });

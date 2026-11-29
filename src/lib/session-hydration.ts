@@ -4,6 +4,8 @@ import {
   GoalContribution,
   ReceiptRecord,
   RecurringContribution,
+  RecurringExpenseSchedule,
+  RecurringPaymentOccurrence,
   SavingsGoal,
   Transaction,
   UserProfile,
@@ -20,6 +22,8 @@ export interface LedgerState {
   goals: SavingsGoal[];
   contributions: GoalContribution[];
   recurringRules: RecurringContribution[];
+  recurringSchedules: RecurringExpenseSchedule[];
+  recurringOccurrences: RecurringPaymentOccurrence[];
 }
 
 export const EMPTY_LEDGER: LedgerState = {
@@ -30,6 +34,8 @@ export const EMPTY_LEDGER: LedgerState = {
   goals: [],
   contributions: [],
   recurringRules: [],
+  recurringSchedules: [],
+  recurringOccurrences: [],
 };
 
 export function getLedgerStorageKey(userId: string): string {
@@ -50,6 +56,12 @@ export function normalizeLedgerState(
     goals: Array.isArray(raw.goals) ? raw.goals : [],
     contributions: Array.isArray(raw.contributions) ? raw.contributions : [],
     recurringRules: Array.isArray(raw.recurringRules) ? raw.recurringRules : [],
+    recurringSchedules: Array.isArray(raw.recurringSchedules)
+      ? raw.recurringSchedules
+      : [],
+    recurringOccurrences: Array.isArray(raw.recurringOccurrences)
+      ? raw.recurringOccurrences
+      : [],
   };
 }
 

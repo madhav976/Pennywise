@@ -47,6 +47,36 @@ export type TransactionType = 'expense' | 'income';
 
 export type RecurringFrequency = 'daily' | 'weekly' | 'monthly';
 
+export const RECURRING_EXPENSE_FREQUENCIES = [
+  'daily',
+  'weekly',
+  'monthly',
+  'quarterly',
+  'yearly',
+] as const;
+
+export type RecurringExpenseFrequency =
+  (typeof RECURRING_EXPENSE_FREQUENCIES)[number];
+
+export type RecurringScheduleStatus = 'active' | 'paused' | 'cancelled';
+
+export type RecurringOccurrenceStatus =
+  | 'scheduled'
+  | 'due'
+  | 'completed'
+  | 'skipped'
+  | 'cancelled';
+
+export const RECURRING_PAYMENT_KINDS = [
+  'subscription',
+  'bill',
+  'emi',
+  'investment',
+  'other',
+] as const;
+
+export type RecurringPaymentKind = (typeof RECURRING_PAYMENT_KINDS)[number];
+
 export interface UserProfile {
   id: string;
   email: string;
@@ -182,6 +212,58 @@ export interface RecurringContribution {
   isEnabled: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface RecurringExpenseSchedule {
+  id: string;
+  userId: string;
+  accountId: string;
+  name: string;
+  amount: number;
+  category: ExpenseCategoryName;
+  frequency: RecurringExpenseFrequency;
+  kind: RecurringPaymentKind;
+  startDate: string; // YYYY-MM-DD (canonical anchor date for recurrence math)
+  endDate?: string; // YYYY-MM-DD
+  nextDueDate?: string; // YYYY-MM-DD
+  lastPaidAt?: string; // ISO timestamp
+  status: RecurringScheduleStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RecurringPaymentOccurrence {
+  id: string;
+  userId: string;
+  scheduleId: string;
+  accountId: string;
+  scheduledDate: string; // YYYY-MM-DD
+  amount: number;
+  status: RecurringOccurrenceStatus;
+  paidAt?: string; // ISO timestamp
+  transactionId?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DerivedRecurringOccurrence {
+  key: string; // `${scheduleId}:${scheduledDate}`
+  occurrenceId?: string;
+  scheduleId: string;
+  scheduleName: string;
+  category: ExpenseCategoryName;
+  accountId: string;
+  kind: RecurringPaymentKind;
+  frequency: RecurringExpenseFrequency;
+  scheduledDate: string; // YYYY-MM-DD
+  amount: number;
+  status: RecurringOccurrenceStatus;
+  isOverdue: boolean;
+  paidAt?: string;
+  transactionId?: string;
+  notes?: string;
 }
 
 export interface ReceiptConfidence {
