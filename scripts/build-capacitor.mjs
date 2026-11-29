@@ -20,6 +20,7 @@ const SERVER_FILES_RELATIVE = [
   'src/app/auth/callback/route.ts',
   'src/app/api/accounts/route.ts',
   'src/app/api/accounts/[id]/route.ts',
+  'src/app/api/ai/chat/route.ts',
   'src/app/api/ai/gemini/validate/route.ts',
   'src/app/api/auth/login/route.ts',
   'src/app/api/auth/logout/route.ts',

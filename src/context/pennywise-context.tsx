@@ -79,10 +79,12 @@ import {
   sanitizeByokApiKeyInput,
   testGeminiApiKeyConnection,
 } from '@/lib/ai-byok';
+import { type AiChatMessage } from '@/lib/ai-chat';
 
 export type NavTab =
   | 'home'
   | 'transactions'
+  | 'ai-chat'
   | 'accounts'
   | 'goals'
   | 'recurring'
@@ -91,6 +93,7 @@ export type NavTab =
 export const VALID_NAV_TABS: readonly NavTab[] = [
   'home',
   'transactions',
+  'ai-chat',
   'accounts',
   'goals',
   'recurring',
@@ -98,6 +101,7 @@ export const VALID_NAV_TABS: readonly NavTab[] = [
 ] as const;
 
 export const MORE_NAV_TABS: readonly NavTab[] = [
+  'accounts',
   'goals',
   'recurring',
   'calendar',
@@ -166,6 +170,11 @@ interface PennywiseContextValue {
     apiKey?: string
   ) => Promise<{ ok: boolean; error?: string; status?: AiByokStatus }>;
   removeByokKey: (provider: AiProviderId) => Promise<void>;
+
+  // AI Financial Advisor Chat (in-memory, strictly isolated per user & wiped on sign-out)
+  aiChatMessages: AiChatMessage[];
+  setAiChatMessages: React.Dispatch<React.SetStateAction<AiChatMessage[]>>;
+  clearAiChatMessages: () => void;
 
   // Filter presets when navigating from Accounts or Categories
   transactionFilters: {
@@ -411,6 +420,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [geminiByokStatus, setGeminiByokStatus] =
     useState<AiByokStatus>('not_configured');
+  const [aiChatMessages, setAiChatMessages] = useState<AiChatMessage[]>([]);
   const prevByokUserIdRef = useRef<string | null>(null);
 
   const [isAddExpenseSheetOpen, setIsAddExpenseSheetOpen] = useState(false);
@@ -522,7 +532,11 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
     setIsSettingsOpen(false);
   }, []);
 
-  // Hydrate & strictly isolate BYOK state whenever the authenticated user changes
+  const clearAiChatMessages = useCallback(() => {
+    setAiChatMessages([]);
+  }, []);
+
+  // Hydrate & strictly isolate BYOK state and AI Chat messages whenever the authenticated user changes
   useEffect(() => {
     const activeUserId = user?.id || null;
     if (
@@ -530,11 +544,13 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       prevByokUserIdRef.current !== activeUserId
     ) {
       clearAllInMemoryByokKeys();
+      setAiChatMessages([]);
     }
     prevByokUserIdRef.current = activeUserId;
 
     if (!activeUserId) {
       setGeminiByokStatus('not_configured');
+      setAiChatMessages([]);
       return;
     }
 
@@ -1124,6 +1140,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       },
       onClearLocalState: () => {
         clearAllInMemoryByokKeys();
+        setAiChatMessages([]);
         setIsSettingsOpen(false);
         setGeminiByokStatus('not_configured');
         setIsAddExpenseSheetOpen(false);
@@ -3002,6 +3019,9 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       saveByokKey,
       testAndSaveByokKey,
       removeByokKey,
+      aiChatMessages,
+      setAiChatMessages,
+      clearAiChatMessages,
       transactionFilters,
       setTransactionFilters,
       signIn,
@@ -3063,6 +3083,9 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       saveByokKey,
       testAndSaveByokKey,
       removeByokKey,
+      aiChatMessages,
+      setAiChatMessages,
+      clearAiChatMessages,
       transactionFilters,
       signIn,
       signUp,

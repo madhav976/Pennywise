@@ -5,6 +5,14 @@ export const BYOK_GEMINI_HEADER = 'X-Gemini-Api-Key';
 export const GEMINI_VISION_MODEL_CHAIN = [
   'gemini-2.5-flash',
   'gemini-3.5-flash',
+  'gemini-3.1-flash-lite-preview',
+  'gemini-3.1-flash-lite',
+] as const;
+
+export const GEMINI_CHAT_MODEL_CHAIN = [
+  'gemini-2.5-flash',
+  'gemini-3.5-flash',
+  'gemini-3.1-flash-lite-preview',
   'gemini-3.1-flash-lite',
 ] as const;
 
@@ -310,6 +318,134 @@ export async function callGeminiVisionWithFallback(params: {
           code: 'UPSTREAM_ERROR',
           error:
             'Network timeout or error while contacting Gemini OCR. Please try again.',
+        },
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  return {
+    ok: false,
+    mappedError: classifyGeminiUpstreamError(lastStatus, lastErrorText),
+  };
+}
+
+export interface GeminiChatMessageTurn {
+  role: 'user' | 'model';
+  text: string;
+}
+
+export interface GeminiChatCallResult {
+  ok: boolean;
+  modelUsed?: string;
+  replyText?: string;
+  mappedError?: MappedGeminiError;
+}
+
+/**
+ * Invokes Gemini `generateContent` for multi-turn personal finance advisor chat
+ * using ONLY the `x-goog-api-key` header (never URL query strings) and the 2026
+ * Flash model fallback chain on HTTP 404.
+ */
+export async function callGeminiChatWithFallback(params: {
+  apiKey: string;
+  systemPrompt: string;
+  turns: ReadonlyArray<GeminiChatMessageTurn>;
+  models?: readonly string[];
+  fetchImpl?: typeof fetch;
+}): Promise<GeminiChatCallResult> {
+  const {
+    apiKey,
+    systemPrompt,
+    turns,
+    models = GEMINI_CHAT_MODEL_CHAIN,
+    fetchImpl = fetch,
+  } = params;
+
+  const contents = turns.map((turn) => ({
+    role: turn.role,
+    parts: [{ text: turn.text }],
+  }));
+
+  let lastStatus = 502;
+  let lastErrorText = '';
+
+  for (const model of models) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30_000);
+
+    try {
+      const res = await fetchImpl(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: systemPrompt }],
+            },
+            contents,
+            generationConfig: {
+              temperature: 0.4,
+              maxOutputTokens: 1024,
+            },
+          }),
+          signal: controller.signal,
+        }
+      );
+
+      if (res.ok) {
+        const json = await res.json();
+        const parts = json?.candidates?.[0]?.content?.parts;
+        const replyText = Array.isArray(parts)
+          ? parts
+              .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+              .join('')
+              .trim()
+          : '';
+
+        if (!replyText) {
+          return {
+            ok: false,
+            mappedError: {
+              status: 502,
+              code: 'UPSTREAM_ERROR',
+              error:
+                'Gemini returned an empty response. Please try asking again.',
+            },
+          };
+        }
+
+        return {
+          ok: true,
+          modelUsed: model,
+          replyText,
+        };
+      }
+
+      lastStatus = res.status;
+      lastErrorText = await res.text().catch(() => '');
+
+      if (res.status === 404) {
+        continue;
+      }
+
+      return {
+        ok: false,
+        mappedError: classifyGeminiUpstreamError(res.status, lastErrorText),
+      };
+    } catch {
+      return {
+        ok: false,
+        mappedError: {
+          status: 502,
+          code: 'UPSTREAM_ERROR',
+          error:
+            'Network timeout or error while contacting Gemini AI. Please check your connection and try again.',
         },
       };
     } finally {

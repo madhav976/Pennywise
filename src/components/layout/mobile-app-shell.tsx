@@ -12,6 +12,7 @@ import {
   FinancialCalendarScreen,
   RecurringSubscriptionsScreen,
 } from '@/components/more/upcoming-feature-screens';
+import { AiChatScreen } from '@/components/ai/ai-chat-screen';
 import { AddExpenseSheet } from '@/components/expenses/add-expense-sheet';
 import { ProfileSettingsSheet } from '@/components/settings/profile-settings-sheet';
 import { BottomNavigation } from '@/components/layout/bottom-navigation';
@@ -106,6 +107,7 @@ export function MobileAppShell() {
           <div key={activeTab} className="animate-pageEnter">
             {activeTab === 'home' && <HomeScreen />}
             {activeTab === 'transactions' && <TransactionsScreen />}
+            {activeTab === 'ai-chat' && <AiChatScreen />}
             {activeTab === 'accounts' && <AccountsScreen />}
             {activeTab === 'goals' && <GoalsScreen />}
             {activeTab === 'recurring' && <RecurringSubscriptionsScreen />}

@@ -16,6 +16,7 @@ import {
   Plus,
   Receipt,
   Repeat,
+  Sparkles,
   Target,
 } from 'lucide-react';
 import { isMoreNavTab, NavTab } from '@/context/pennywise-context';
@@ -24,7 +25,7 @@ import {
   registerModalCloseHandler,
 } from '@/lib/capacitor-runtime';
 
-export type BottomNavSlotId = 'home' | 'transactions' | 'add' | 'accounts' | 'more';
+export type BottomNavSlotId = 'home' | 'transactions' | 'add' | 'ai-chat' | 'more';
 
 export interface BottomNavSlot {
   id: BottomNavSlotId;
@@ -32,24 +33,25 @@ export interface BottomNavSlot {
 }
 
 export interface MoreMenuOption {
-  id: Extract<NavTab, 'goals' | 'recurring' | 'calendar'>;
+  id: Extract<NavTab, 'accounts' | 'goals' | 'recurring' | 'calendar'>;
   label: string;
 }
 
 /**
  * Exact 5-position bottom navigation order:
- * Home -> Transactions -> + -> Accounts -> More
+ * Home -> Transactions -> + -> AI Chat -> More
  * The central + action is strictly at index 2 (3rd position).
  */
 export const BOTTOM_NAV_SLOTS: readonly BottomNavSlot[] = [
   { id: 'home', label: 'Home' },
   { id: 'transactions', label: 'Transactions' },
   { id: 'add', label: 'Add' },
-  { id: 'accounts', label: 'Accounts' },
+  { id: 'ai-chat', label: 'AI Chat' },
   { id: 'more', label: 'More' },
 ] as const;
 
 export const MORE_MENU_OPTIONS: readonly MoreMenuOption[] = [
+  { id: 'accounts', label: 'Accounts' },
   { id: 'goals', label: 'Goals' },
   { id: 'recurring', label: 'Recurring & Subscriptions' },
   { id: 'calendar', label: 'Financial Calendar' },
@@ -62,7 +64,7 @@ const SLOT_ICONS: Record<
   home: Home,
   transactions: Receipt,
   add: Plus,
-  accounts: Landmark,
+  'ai-chat': Sparkles,
   more: MoreHorizontal,
 };
 
@@ -70,6 +72,7 @@ const MORE_OPTION_ICONS: Record<
   MoreMenuOption['id'],
   React.ComponentType<{ className?: string }>
 > = {
+  accounts: Landmark,
   goals: Target,
   recurring: Repeat,
   calendar: Calendar,
