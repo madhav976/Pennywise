@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AnimatePresence,
   LazyMotion,
@@ -14,11 +14,16 @@ import {
   Check,
   Copy,
   KeyRound,
+  MessageSquare,
+  PanelLeft,
+  Pencil,
+  Plus,
   RefreshCw,
-  RotateCcw,
   Settings,
   ShieldCheck,
   Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { usePennywise } from '@/context/pennywise-context';
 import { apiFetch } from '@/lib/api-client';
@@ -29,10 +34,32 @@ import {
   MAX_USER_MESSAGE_CHARS,
   trimChatHistoryForModel,
 } from '@/lib/ai-chat';
+import {
+  isTopModal,
+  registerModalCloseHandler,
+} from '@/lib/capacitor-runtime';
 import { PwSpinner } from '@/components/ui/pw-icon';
 
 function makeMessageId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function formatShortConversationDate(iso: string): string {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const now = new Date();
+    const isSameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    if (isSameDay) {
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+    return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -185,39 +212,87 @@ export function AiChatScreen() {
     geminiByokStatus,
     loadActiveByokKey,
     openSettingsSheet,
+    aiConversations,
+    activeAiConversationId,
+    activeAiConversation,
     aiChatMessages,
-    setAiChatMessages,
-    clearAiChatMessages,
+    startNewAiConversation,
+    selectAiConversation,
+    ensureActiveAiConversationId,
+    setConversationMessages,
+    renameAiConversation,
+    deleteAiConversation,
   } = usePennywise();
 
   const prefersReducedMotion = useReducedMotion();
   const [inputValue, setInputValue] = useState('');
-  const [isGenerating, setIsGenerating] = useState(false);
+  const [generatingConvId, setGeneratingConvId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
-  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
+  const [lastFailedByConv, setLastFailedByConv] = useState<
+    Record<string, string>
+  >({});
 
+  // Conversation History Sidebar / Drawer states
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [renamingConvId, setRenamingConvId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
+
+  const sidebarModalId = `ai-chat-sidebar-${useId()}`;
   const bottomAnchorRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const userIdRef = useRef<string | null>(user?.id || null);
 
+  const isGenerating =
+    generatingConvId !== null &&
+    (generatingConvId === activeAiConversationId ||
+      activeAiConversationId === null);
+
   useEffect(() => {
     userIdRef.current = user?.id || null;
+    setIsSidebarOpen(false);
+    setRenamingConvId(null);
+    setDeletingConvId(null);
   }, [user?.id]);
+
+  // Register open History Sidebar in the Android hardware back-button LIFO stack & Escape handler
+  useEffect(() => {
+    if (!isSidebarOpen) return;
+
+    const unregister = registerModalCloseHandler(sidebarModalId, () => {
+      setIsSidebarOpen(false);
+    });
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && isTopModal(sidebarModalId)) {
+        e.stopPropagation();
+        setIsSidebarOpen(false);
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      unregister();
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isSidebarOpen, sidebarModalId]);
 
   // Auto-scroll smoothly when messages update or thinking indicator appears
   useEffect(() => {
+    if (aiChatMessages.length === 0 && !isGenerating) return;
     bottomAnchorRef.current?.scrollIntoView({
       behavior: prefersReducedMotion ? 'auto' : 'smooth',
       block: 'end',
     });
   }, [aiChatMessages.length, isGenerating, prefersReducedMotion]);
 
-  // Auto-grow composer textarea cleanly up to 4 lines (~108px)
+  // Auto-grow composer textarea cleanly up to 4 lines (~104px)
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 108)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 104)}px`;
   }, [inputValue]);
 
   const handleCopyMessage = useCallback(async (id: string, text: string) => {
@@ -233,13 +308,22 @@ export function AiChatScreen() {
   }, []);
 
   const sendMessage = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, explicitConvId?: string) => {
       const clean = rawText.trim();
-      if (!clean || isGenerating) return;
+      if (!clean || generatingConvId !== null) return;
 
       const activeUserId = user?.id || null;
-      setLastFailedPrompt(null);
+      const targetConvId = explicitConvId || ensureActiveAiConversationId();
+
+      setLastFailedByConv((prev) => {
+        const next = { ...prev };
+        delete next[targetConvId];
+        return next;
+      });
       setInputValue('');
+
+      const existingConv = aiConversations.find((c) => c.id === targetConvId);
+      const priorMessages = existingConv?.messages || [];
 
       const userMessage: AiChatMessage = {
         id: makeMessageId('user'),
@@ -249,13 +333,13 @@ export function AiChatScreen() {
       };
 
       const historyForApi = trimChatHistoryForModel(
-        aiChatMessages
+        priorMessages
           .filter((m) => !m.isError)
           .map((m) => ({ role: m.role, content: m.content }))
       );
 
-      setAiChatMessages((prev) => [...prev, userMessage]);
-      setIsGenerating(true);
+      setConversationMessages(targetConvId, (prev) => [...prev, userMessage]);
+      setGeneratingConvId(targetConvId);
 
       try {
         const userGeminiKey = await loadActiveByokKey('gemini');
@@ -277,7 +361,6 @@ export function AiChatScreen() {
 
         const json = await res.json().catch(() => ({}));
 
-        // Guard against user switching accounts mid-request
         if (userIdRef.current !== activeUserId) {
           return;
         }
@@ -290,8 +373,11 @@ export function AiChatScreen() {
               ? json.error
               : 'Could not reach Pennywise AI right now. Please try again.';
 
-          setLastFailedPrompt(userMessage.content);
-          setAiChatMessages((prev) => [
+          setLastFailedByConv((prev) => ({
+            ...prev,
+            [targetConvId]: userMessage.content,
+          }));
+          setConversationMessages(targetConvId, (prev) => [
             ...prev,
             {
               id: makeMessageId('err'),
@@ -305,7 +391,7 @@ export function AiChatScreen() {
           return;
         }
 
-        setAiChatMessages((prev) => [
+        setConversationMessages(targetConvId, (prev) => [
           ...prev,
           {
             id: makeMessageId('ai'),
@@ -321,8 +407,11 @@ export function AiChatScreen() {
           err?.name === 'TypeError' ||
           /offline|failed to fetch|network/i.test(String(err?.message || ''));
 
-        setLastFailedPrompt(userMessage.content);
-        setAiChatMessages((prev) => [
+        setLastFailedByConv((prev) => ({
+          ...prev,
+          [targetConvId]: userMessage.content,
+        }));
+        setConversationMessages(targetConvId, (prev) => [
           ...prev,
           {
             id: makeMessageId('err'),
@@ -337,15 +426,16 @@ export function AiChatScreen() {
         ]);
       } finally {
         if (userIdRef.current === activeUserId) {
-          setIsGenerating(false);
+          setGeneratingConvId(null);
         }
       }
     },
     [
-      isGenerating,
+      generatingConvId,
       user?.id,
-      aiChatMessages,
-      setAiChatMessages,
+      ensureActiveAiConversationId,
+      aiConversations,
+      setConversationMessages,
       loadActiveByokKey,
     ]
   );
@@ -359,10 +449,18 @@ export function AiChatScreen() {
     }
   };
 
+  const activeFailedPrompt = activeAiConversationId
+    ? lastFailedByConv[activeAiConversationId] || null
+    : null;
+
   const handleRetryLast = () => {
-    if (!lastFailedPrompt || isGenerating) return;
-    // Remove trailing error bubble + failed user message so retry doesn't duplicate bubbles
-    setAiChatMessages((prev) => {
+    if (!activeAiConversationId || !activeFailedPrompt || generatingConvId !== null) {
+      return;
+    }
+    const convId = activeAiConversationId;
+    const promptToRetry = activeFailedPrompt;
+
+    setConversationMessages(convId, (prev) => {
       const next = [...prev];
       if (next.length > 0 && next[next.length - 1].isError) {
         next.pop();
@@ -370,22 +468,51 @@ export function AiChatScreen() {
       if (
         next.length > 0 &&
         next[next.length - 1].role === 'user' &&
-        next[next.length - 1].content === lastFailedPrompt
+        next[next.length - 1].content === promptToRetry
       ) {
         next.pop();
       }
       return next;
     });
-    const promptToRetry = lastFailedPrompt;
-    setLastFailedPrompt(null);
-    void sendMessage(promptToRetry);
+
+    setLastFailedByConv((prev) => {
+      const next = { ...prev };
+      delete next[convId];
+      return next;
+    });
+    void sendMessage(promptToRetry, convId);
+  };
+
+  const handleStartNewChat = () => {
+    setIsSidebarOpen(false);
+    setRenamingConvId(null);
+    setDeletingConvId(null);
+    setInputValue('');
+    startNewAiConversation();
+  };
+
+  const handleBeginRename = (convId: string, currentTitle: string) => {
+    setDeletingConvId(null);
+    setRenamingConvId(convId);
+    setRenameDraft(currentTitle);
+    setRenameError(null);
+  };
+
+  const handleCommitRename = (convId: string) => {
+    const res = renameAiConversation(convId, renameDraft);
+    if (!res.ok) {
+      setRenameError(res.error || 'Title cannot be empty.');
+      return;
+    }
+    setRenamingConvId(null);
+    setRenameError(null);
   };
 
   const keyStatusChip = (() => {
     switch (geminiByokStatus) {
       case 'verified':
         return {
-          label: 'Gemini Verified',
+          label: 'Verified',
           dotClass: 'bg-[#2E7D32]',
           pillClass: 'bg-white border border-[#E7EBE5] text-[#191B19]',
         };
@@ -412,19 +539,309 @@ export function AiChatScreen() {
 
   return (
     <LazyMotion features={domAnimation}>
-      <div className="flex flex-col min-h-[calc(100dvh-11rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] pb-24">
-        {/* Minimal Top Header */}
-        <header className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[#E7EBE5]">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-2xl bg-[#191B19] text-[#DFFF52] flex items-center justify-center shadow-xs shrink-0">
-              <Sparkles className="w-4 h-4" />
+      {/* Toggleable Sliding Conversation History Sidebar / Drawer */}
+      <AnimatePresence>
+        {isSidebarOpen && (
+          <div className="fixed inset-0 z-50 flex justify-center pointer-events-none">
+            <div className="relative w-full max-w-[430px] h-full flex pointer-events-auto overflow-hidden">
+              {/* Click-away Backdrop */}
+              <m.div
+                key="ai-sidebar-backdrop"
+                aria-hidden="true"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: prefersReducedMotion ? 0.01 : 0.18 }}
+                onClick={() => setIsSidebarOpen(false)}
+                className="absolute inset-0 bg-[#191B19]/35 backdrop-blur-[2px]"
+              />
+
+              {/* Sliding Left Drawer */}
+              <m.aside
+                key="ai-sidebar-drawer"
+                aria-label="Saved AI conversations"
+                initial={
+                  prefersReducedMotion ? { opacity: 0 } : { x: '-100%' }
+                }
+                animate={prefersReducedMotion ? { opacity: 1 } : { x: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { x: '-100%' }}
+                transition={{
+                  duration: prefersReducedMotion ? 0.01 : 0.24,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="relative z-10 w-[84%] max-w-[320px] h-full bg-[#F5F7F3] border-r border-[#E7EBE5] shadow-2xl flex flex-col pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(1rem,env(safe-area-inset-bottom,0px))]"
+              >
+                {/* Drawer Header */}
+                <div className="px-4 pb-3 border-b border-[#E7EBE5] space-y-2.5 shrink-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-7 h-7 rounded-xl bg-[#191B19] text-[#DFFF52] flex items-center justify-center shrink-0">
+                        <Sparkles className="w-3.5 h-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <h2 className="text-sm font-bold text-[#191B19] truncate">
+                          Conversations
+                        </h2>
+                        <p className="text-[10px] text-[#777F77]">
+                          {aiConversations.length}{' '}
+                          {aiConversations.length === 1 ? 'saved chat' : 'saved chats'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsSidebarOpen(false)}
+                      aria-label="Close conversation history"
+                      className="w-8 h-8 rounded-full bg-white border border-[#E7EBE5] text-[#191B19] hover:bg-[#EBF0E9] flex items-center justify-center active:scale-95 transition-all shrink-0"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleStartNewChat}
+                    className="w-full h-10 px-3.5 rounded-full bg-[#191B19] hover:bg-[#252825] text-[#DFFF52] text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs active:scale-[0.98] transition-all"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>New Conversation</span>
+                  </button>
+                </div>
+
+                {/* Saved Conversations List */}
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-2">
+                  {aiConversations.length === 0 ? (
+                    <div className="py-10 px-4 text-center space-y-2">
+                      <div className="w-10 h-10 rounded-2xl bg-white border border-[#E7EBE5] text-[#777F77] flex items-center justify-center mx-auto">
+                        <MessageSquare className="w-4 h-4" />
+                      </div>
+                      <p className="text-xs font-semibold text-[#191B19]">
+                        No saved conversations yet
+                      </p>
+                      <p className="text-[11px] text-[#777F77] leading-relaxed">
+                        Every question you ask Pennywise AI is automatically saved here so you can continue anytime.
+                      </p>
+                    </div>
+                  ) : (
+                    aiConversations.map((conv) => {
+                      const isActive = conv.id === activeAiConversationId;
+                      const isRenaming = renamingConvId === conv.id;
+                      const isDeleting = deletingConvId === conv.id;
+                      const lastMsg = conv.messages[conv.messages.length - 1];
+                      const previewText = lastMsg
+                        ? lastMsg.content.replace(/\s+/g, ' ').slice(0, 60)
+                        : 'Empty conversation';
+
+                      return (
+                        <div
+                          key={conv.id}
+                          className={`rounded-2xl border p-2.5 transition-all ${
+                            isActive
+                              ? 'bg-[#191B19] border-[#191B19] text-white shadow-xs'
+                              : 'bg-white border-[#E7EBE5] text-[#191B19] hover:border-[#191B19]/35'
+                          }`}
+                        >
+                          {isRenaming ? (
+                            <div className="space-y-1.5">
+                              <input
+                                type="text"
+                                autoFocus
+                                maxLength={80}
+                                value={renameDraft}
+                                onChange={(e) => {
+                                  setRenameDraft(e.target.value);
+                                  if (renameError) setRenameError(null);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleCommitRename(conv.id);
+                                  } else if (e.key === 'Escape') {
+                                    setRenamingConvId(null);
+                                    setRenameError(null);
+                                  }
+                                }}
+                                aria-label="Rename conversation"
+                                className="w-full h-8 px-2.5 rounded-xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs font-medium text-[#191B19] focus:outline-none focus:border-[#191B19]"
+                              />
+                              {renameError && (
+                                <p className="text-[10px] text-[#E5484D]">
+                                  {renameError}
+                                </p>
+                              )}
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRenamingConvId(null);
+                                    setRenameError(null);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-full text-[10px] font-semibold ${
+                                    isActive
+                                      ? 'bg-white/15 text-white'
+                                      : 'bg-[#F5F7F3] text-[#777F77]'
+                                  }`}
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCommitRename(conv.id)}
+                                  className="px-2.5 py-1 rounded-full bg-[#DFFF52] text-[#191B19] text-[10px] font-semibold inline-flex items-center gap-1"
+                                >
+                                  <Check className="w-3 h-3" />
+                                  <span>Save</span>
+                                </button>
+                              </div>
+                            </div>
+                          ) : isDeleting ? (
+                            <div className="space-y-2">
+                              <p
+                                className={`text-[11px] font-medium ${
+                                  isActive ? 'text-white' : 'text-[#191B19]'
+                                }`}
+                              >
+                                Delete &ldquo;{conv.title}&rdquo;?
+                              </p>
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingConvId(null)}
+                                  className={`px-2.5 py-1 rounded-full text-[10px] font-semibold ${
+                                    isActive
+                                      ? 'bg-white/15 text-white'
+                                      : 'bg-[#F5F7F3] text-[#191B19]'
+                                  }`}
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    deleteAiConversation(conv.id);
+                                    setDeletingConvId(null);
+                                  }}
+                                  className="px-2.5 py-1 rounded-full bg-[#E5484D] text-white text-[10px] font-semibold"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  selectAiConversation(conv.id);
+                                  setIsSidebarOpen(false);
+                                }}
+                                className="flex-1 min-w-0 text-left"
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  {isActive && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#DFFF52] shrink-0" />
+                                  )}
+                                  <p
+                                    className={`text-xs font-semibold truncate ${
+                                      isActive ? 'text-white' : 'text-[#191B19]'
+                                    }`}
+                                  >
+                                    {conv.title}
+                                  </p>
+                                </div>
+                                <p
+                                  className={`text-[10px] truncate mt-0.5 ${
+                                    isActive ? 'text-white/70' : 'text-[#777F77]'
+                                  }`}
+                                >
+                                  {previewText}
+                                </p>
+                                <p
+                                  className={`text-[9px] mt-1 ${
+                                    isActive ? 'text-[#DFFF52]/80' : 'text-[#949D94]'
+                                  }`}
+                                >
+                                  {formatShortConversationDate(conv.updatedAt)} ·{' '}
+                                  {conv.messages.length}{' '}
+                                  {conv.messages.length === 1 ? 'msg' : 'msgs'}
+                                </p>
+                              </button>
+
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleBeginRename(conv.id, conv.title)
+                                  }
+                                  aria-label={`Rename ${conv.title}`}
+                                  title="Rename"
+                                  className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                                    isActive
+                                      ? 'text-white/75 hover:text-white hover:bg-white/10'
+                                      : 'text-[#777F77] hover:text-[#191B19] hover:bg-[#F5F7F3]'
+                                  }`}
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRenamingConvId(null);
+                                    setDeletingConvId(conv.id);
+                                  }}
+                                  aria-label={`Delete ${conv.title}`}
+                                  title="Delete"
+                                  className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                                    isActive
+                                      ? 'text-white/75 hover:text-[#FF8A8E] hover:bg-white/10'
+                                      : 'text-[#777F77] hover:text-[#E5484D] hover:bg-[#FFEFEF]'
+                                  }`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </m.aside>
             </div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Main Chat Container with generous bottom clearance so cards/prompts NEVER clip behind the composer */}
+      <div className="flex flex-col pb-20">
+        {/* Top Header: History Sidebar Button + Title + Key Status + New Chat Button */}
+        <header className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[#E7EBE5]">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(true)}
+              aria-label="Open conversation history"
+              title="Conversations"
+              className="relative w-9 h-9 rounded-2xl bg-white border border-[#E7EBE5] hover:bg-[#EBF0E9] text-[#191B19] flex items-center justify-center shadow-xs active:scale-95 transition-all shrink-0"
+            >
+              <PanelLeft className="w-4 h-4" />
+              {aiConversations.length > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#191B19] text-[#DFFF52] text-[9px] font-bold flex items-center justify-center">
+                  {aiConversations.length > 99 ? '99+' : aiConversations.length}
+                </span>
+              )}
+            </button>
+
             <div className="min-w-0">
-              <h1 className="text-base font-bold text-[#191B19] tracking-tight leading-tight truncate">
+              <h1 className="text-sm sm:text-base font-bold text-[#191B19] tracking-tight leading-tight truncate">
                 Pennywise AI
               </h1>
               <p className="text-[11px] text-[#777F77] truncate">
-                Personal Finance Advisor
+                {activeAiConversation
+                  ? activeAiConversation.title
+                  : 'New conversation'}
               </p>
             </div>
           </div>
@@ -442,29 +859,27 @@ export function AiChatScreen() {
               <span>{keyStatusChip.label}</span>
             </button>
 
-            {aiChatMessages.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  clearAiChatMessages();
-                  setLastFailedPrompt(null);
-                }}
-                disabled={isGenerating}
-                aria-label="Start new chat"
-                title="New chat"
-                className="w-8 h-8 rounded-full bg-white border border-[#E7EBE5] text-[#191B19] hover:bg-[#EBF0E9] flex items-center justify-center active:scale-95 transition-all disabled:opacity-50"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleStartNewChat}
+              disabled={
+                generatingConvId !== null ||
+                (!activeAiConversationId && aiChatMessages.length === 0)
+              }
+              aria-label="Start a new conversation"
+              className="h-8 px-3 rounded-full bg-[#191B19] hover:bg-[#252825] text-[#DFFF52] text-[11px] font-semibold inline-flex items-center gap-1 shadow-xs active:scale-95 transition-all disabled:opacity-45"
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>New</span>
+            </button>
           </div>
         </header>
 
         {/* Missing Gemini Key Setup Prompt */}
         {geminiByokStatus === 'not_configured' && (
-          <div className="mb-3.5 p-4 rounded-[24px] bg-white border border-[#E7EBE5] shadow-xs space-y-3">
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-2xl bg-[#EBF0E9] text-[#191B19] flex items-center justify-center shrink-0">
+          <div className="mb-3 p-3.5 rounded-[22px] bg-white border border-[#E7EBE5] shadow-xs space-y-2.5">
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-[#EBF0E9] text-[#191B19] flex items-center justify-center shrink-0">
                 <KeyRound className="w-4 h-4" />
               </div>
               <div className="min-w-0">
@@ -472,7 +887,7 @@ export function AiChatScreen() {
                   Connect your Gemini API key
                 </h2>
                 <p className="text-[11px] text-[#777F77] mt-0.5 leading-relaxed">
-                  Pennywise AI uses your personal Google Gemini key to analyze your spending, recurring bills, and savings goals privately on your own quota.
+                  Add your personal Google Gemini key once in Settings — it stays encrypted for your account across reloads.
                 </p>
               </div>
             </div>
@@ -480,7 +895,7 @@ export function AiChatScreen() {
             <button
               type="button"
               onClick={openSettingsSheet}
-              className="w-full h-10 rounded-full bg-[#191B19] hover:bg-[#252825] text-[#DFFF52] text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
+              className="w-full h-9 rounded-full bg-[#191B19] hover:bg-[#252825] text-[#DFFF52] text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
             >
               <Settings className="w-3.5 h-3.5" />
               <span>Configure Gemini Key in Settings</span>
@@ -488,21 +903,21 @@ export function AiChatScreen() {
           </div>
         )}
 
-        {/* Conversation Body OR Welcome Empty State */}
-        {aiChatMessages.length === 0 ? (
-          <div className="flex-1 flex flex-col justify-center py-3 space-y-5">
-            <div className="text-center space-y-2 px-2">
-              <div className="w-12 h-12 rounded-[20px] bg-[#191B19] text-[#DFFF52] flex items-center justify-center mx-auto shadow-pw-card">
-                <Sparkles className="w-6 h-6" />
+        {/* Conversation Body OR Compact Balanced Welcome Empty State */}
+        {aiChatMessages.length === 0 && !isGenerating ? (
+          <div className="pt-1 space-y-3.5">
+            <div className="text-center space-y-1.5 px-2">
+              <div className="w-11 h-11 rounded-[18px] bg-[#191B19] text-[#DFFF52] flex items-center justify-center mx-auto shadow-pw-card">
+                <Sparkles className="w-5 h-5" />
               </div>
-              <h2 className="text-lg font-bold text-[#191B19] tracking-tight">
+              <h2 className="text-base sm:text-lg font-bold text-[#191B19] tracking-tight">
                 Ask Pennywise about your money
               </h2>
               <p className="text-xs text-[#777F77] leading-relaxed max-w-[320px] mx-auto">
-                Get personalized budgeting insights, spending breakdowns, and savings plans grounded in your real accounts and goals.
+                Personalized budgeting insights, spending breakdowns, and savings plans grounded in your real accounts and goals.
               </p>
 
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EBF0E9] border border-[#D8DFD4] text-[10px] font-semibold text-[#191B19]">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EBF0E9] border border-[#D8DFD4] text-[10px] font-semibold text-[#191B19]">
                 <ShieldCheck className="w-3 h-3 text-[#2E7D32]" />
                 <span>
                   {hasLedgerData
@@ -516,8 +931,8 @@ export function AiChatScreen() {
               </div>
             </div>
 
-            {/* Starter Prompt Chips */}
-            <div className="space-y-2">
+            {/* Starter Prompt Chips (compact spacing so all 4 fit cleanly above composer) */}
+            <div className="space-y-1.5">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-[#777F77] px-1">
                 Try asking
               </p>
@@ -526,18 +941,18 @@ export function AiChatScreen() {
                   <m.button
                     key={prompt}
                     type="button"
-                    disabled={isGenerating}
+                    disabled={generatingConvId !== null}
                     onClick={() => void sendMessage(prompt)}
                     initial={
                       prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 6 }
                     }
                     animate={{ opacity: 1, y: 0 }}
                     transition={{
-                      duration: prefersReducedMotion ? 0.01 : 0.18,
-                      delay: prefersReducedMotion ? 0 : index * 0.04,
+                      duration: prefersReducedMotion ? 0.01 : 0.16,
+                      delay: prefersReducedMotion ? 0 : index * 0.035,
                       ease: [0.22, 1, 0.36, 1],
                     }}
-                    className="w-full px-4 py-3 rounded-[20px] bg-white border border-[#E7EBE5] hover:border-[#191B19] text-left text-xs font-medium text-[#191B19] flex items-center justify-between gap-2 shadow-xs active:scale-[0.99] transition-all disabled:opacity-50"
+                    className="w-full px-3.5 py-2.5 rounded-[18px] bg-white border border-[#E7EBE5] hover:border-[#191B19] text-left text-xs font-medium text-[#191B19] flex items-center justify-between gap-2 shadow-xs active:scale-[0.99] transition-all disabled:opacity-50"
                   >
                     <span className="leading-snug">{prompt}</span>
                     <ArrowUp className="w-3.5 h-3.5 text-[#777F77] rotate-45 shrink-0" />
@@ -547,7 +962,7 @@ export function AiChatScreen() {
             </div>
           </div>
         ) : (
-          <div className="flex-1 space-y-3.5">
+          <div className="space-y-3.5">
             <AnimatePresence initial={false}>
               {aiChatMessages.map((msg) => {
                 const isUser = msg.role === 'user';
@@ -591,7 +1006,7 @@ export function AiChatScreen() {
                               Open Gemini Settings →
                             </button>
                           )}
-                          {lastFailedPrompt && (
+                          {activeFailedPrompt && (
                             <button
                               type="button"
                               onClick={handleRetryLast}
@@ -685,9 +1100,9 @@ export function AiChatScreen() {
           </div>
         )}
 
-        {/* Sticky Bottom Composer Bar anchored cleanly above BottomNavigation */}
-        <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 z-30 pointer-events-none">
-          <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-[26px] border border-[#DDE3DA] shadow-[0_10px_28px_-10px_rgba(25,27,25,0.2)] p-1.5 pl-3.5 flex items-end gap-2">
+        {/* Sticky Bottom Composer Bar nestled cleanly above BottomNavigation */}
+        <div className="fixed bottom-[calc(4.65rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 pt-3 pb-1 bg-gradient-to-t from-[#F5F7F3] via-[#F5F7F3]/95 to-transparent z-30 pointer-events-none">
+          <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-[26px] border border-[#DDE3DA] shadow-[0_8px_24px_-10px_rgba(25,27,25,0.18)] p-1.5 pl-3.5 flex items-end gap-2">
             <textarea
               ref={textareaRef}
               rows={1}
@@ -695,19 +1110,19 @@ export function AiChatScreen() {
               maxLength={MAX_USER_MESSAGE_CHARS}
               onChange={(e) => setInputValue(e.target.value)}
               onKeyDown={handleComposerKeyDown}
-              disabled={isGenerating}
+              disabled={generatingConvId !== null}
               placeholder="Ask about spending, bills, or savings..."
               aria-label="Message Pennywise AI"
-              className="flex-1 min-w-0 py-2 bg-transparent text-[13px] text-[#191B19] placeholder:text-[#949D94] focus:outline-none resize-none max-h-[108px] leading-snug disabled:opacity-60"
+              className="flex-1 min-w-0 py-2 bg-transparent text-[13px] text-[#191B19] placeholder:text-[#949D94] focus:outline-none resize-none max-h-[104px] leading-snug disabled:opacity-60"
             />
             <button
               type="button"
               onClick={() => void sendMessage(inputValue)}
-              disabled={isGenerating || !inputValue.trim()}
+              disabled={generatingConvId !== null || !inputValue.trim()}
               aria-label="Send message"
               className="w-9 h-9 rounded-full bg-[#191B19] hover:bg-[#252825] text-[#DFFF52] flex items-center justify-center shrink-0 active:scale-95 transition-all disabled:opacity-40"
             >
-              {isGenerating ? (
+              {generatingConvId !== null ? (
                 <PwSpinner className="w-4 h-4 text-[#DFFF52]" />
               ) : (
                 <ArrowUp className="w-4 h-4 stroke-[2.5]" />

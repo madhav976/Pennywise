@@ -10,8 +10,11 @@ vi.mock('@/lib/server-auth', () => ({
 
 import {
   buildByokStorageKey,
+  buildWebEncryptedRecordKey,
+  buildWebUserKeyMaterialStorageKey,
   createByokVault,
   getByokRecordStatus,
+  type WebStorageLike,
 } from '@/lib/ai-byok';
 import { executeSignOut } from '@/lib/session-hydration';
 import { applyAndroidCorsHeaders } from '@/lib/supabase/middleware';
@@ -23,6 +26,24 @@ import { POST as scanReceiptPost } from '@/app/api/receipts/scan/route';
 const ONE_PIXEL_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
+function createFakeWebStorage(): WebStorageLike & { map: Map<string, string> } {
+  const map = new Map<string, string>();
+  return {
+    map,
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+    key: (index: number) => Array.from(map.keys())[index] ?? null,
+    get length() {
+      return map.size;
+    },
+  };
+}
+
 describe('BYOK Gemini Vault, CORS & Hardened API Routes', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -31,42 +52,125 @@ describe('BYOK Gemini Vault, CORS & Hardened API Routes', () => {
     delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
   });
 
-  it('keeps Web keys strictly in memory (never touching localStorage or native plugin) and isolates User A from User B', async () => {
+  it('encrypts Web keys with AES-GCM across browser reloads (zero plaintext), isolates users via AAD, and revokes on sign-out', async () => {
     const nativeSpy = {
       getItem: vi.fn(async () => null),
       setItem: vi.fn(async () => {}),
       removeItem: vi.fn(async () => {}),
     };
+    const fakeWebStorage = createFakeWebStorage();
 
-    const vault = createByokVault({
+    const vaultSession1 = createByokVault({
       isNativePlatform: () => false,
       nativeStorage: nativeSpy,
+      webStorage: () => fakeWebStorage,
     });
 
-    expect(await vault.loadRecord('gemini', 'user-a')).toBeNull();
+    expect(await vaultSession1.loadRecord('gemini', 'user-a')).toBeNull();
 
-    const saved = await vault.saveKey({
+    const rawSecret = 'AIzaSyTestUserAKey123';
+    const saved = await vaultSession1.saveKey({
       provider: 'gemini',
       userId: 'user-a',
-      apiKey: '  AIzaSyTestUserAKey123  ',
+      apiKey: `  ${rawSecret}  `,
+      verified: true,
     });
 
-    expect(saved.apiKey).toBe('AIzaSyTestUserAKey123');
-    expect(getByokRecordStatus(saved)).toBe('configured');
+    expect(saved.apiKey).toBe(rawSecret);
+    expect(getByokRecordStatus(saved)).toBe('verified');
 
-    // Native plugin must NEVER be called on Web (prevents unencrypted localStorage fallback)
+    // Native plugin must NEVER be called on Web
     expect(nativeSpy.setItem).not.toHaveBeenCalled();
     expect(nativeSpy.getItem).not.toHaveBeenCalled();
 
-    // User B on the same browser cannot access User A's key
-    expect(await vault.loadRecord('gemini', 'user-b')).toBeNull();
-    expect(getByokRecordStatus(await vault.loadRecord('gemini', 'user-b'))).toBe(
-      'not_configured'
+    // Encrypted AES-GCM envelope + random key material exist, and ZERO plaintext ever touches storage
+    const storedEnvelopeRaw = fakeWebStorage.getItem(
+      buildWebEncryptedRecordKey('gemini', 'user-a')
     );
+    expect(storedEnvelopeRaw).toBeTruthy();
+    const parsedEnvelope = JSON.parse(storedEnvelopeRaw!);
+    expect(parsedEnvelope).toMatchObject({ v: 1, alg: 'AES-GCM' });
 
-    // Sign-out memory wipe clears all in-memory keys immediately
-    vault.clearAllInMemory();
-    expect(await vault.loadRecord('gemini', 'user-a')).toBeNull();
+    for (const [storageKey, storageValue] of fakeWebStorage.map.entries()) {
+      expect(storageKey).not.toContain(rawSecret);
+      expect(storageValue).not.toContain(rawSecret);
+      expect(storageValue).not.toContain('AIzaSy');
+    }
+
+    // Simulate full browser reload / tab reopen with a fresh vault instance (empty memory)
+    const vaultAfterReload = createByokVault({
+      isNativePlatform: () => false,
+      nativeStorage: nativeSpy,
+      webStorage: () => fakeWebStorage,
+    });
+
+    const restoredUserA = await vaultAfterReload.loadRecord('gemini', 'user-a');
+    expect(restoredUserA?.apiKey).toBe(rawSecret);
+    expect(restoredUserA?.verified).toBe(true);
+    expect(getByokRecordStatus(restoredUserA)).toBe('verified');
+
+    // User B on the same browser cannot access User A's key
+    expect(await vaultAfterReload.loadRecord('gemini', 'user-b')).toBeNull();
+    expect(
+      getByokRecordStatus(await vaultAfterReload.loadRecord('gemini', 'user-b'))
+    ).toBe('not_configured');
+
+    // Cross-user AAD + PBKDF2 salt protection: copying User A's ciphertext & key material into User B's slot fails decryption
+    fakeWebStorage.setItem(
+      buildWebEncryptedRecordKey('gemini', 'user-b'),
+      storedEnvelopeRaw!
+    );
+    fakeWebStorage.setItem(
+      buildWebUserKeyMaterialStorageKey('user-b'),
+      fakeWebStorage.getItem(buildWebUserKeyMaterialStorageKey('user-a'))!
+    );
+    const vaultTamperCheck = createByokVault({
+      isNativePlatform: () => false,
+      nativeStorage: nativeSpy,
+      webStorage: () => fakeWebStorage,
+    });
+    expect(await vaultTamperCheck.loadRecord('gemini', 'user-b')).toBeNull();
+
+    // Explicit sign-out revokes Web encrypted key & key material so subsequent reloads return null
+    vaultAfterReload.revokeWebSessionKeys('user-a');
+    expect(await vaultAfterReload.loadRecord('gemini', 'user-a')).toBeNull();
+    expect(
+      fakeWebStorage.getItem(buildWebEncryptedRecordKey('gemini', 'user-a'))
+    ).toBeNull();
+    expect(
+      fakeWebStorage.getItem(buildWebUserKeyMaterialStorageKey('user-a'))
+    ).toBeNull();
+
+    const vaultPostSignOutReload = createByokVault({
+      isNativePlatform: () => false,
+      nativeStorage: nativeSpy,
+      webStorage: () => fakeWebStorage,
+    });
+    expect(await vaultPostSignOutReload.loadRecord('gemini', 'user-a')).toBeNull();
+  });
+
+  it('falls back safely to memory-only (never writing plaintext) when Web Crypto subtle is unavailable', async () => {
+    const fakeWebStorage = createFakeWebStorage();
+    const vaultNoCrypto = createByokVault({
+      isNativePlatform: () => false,
+      webStorage: () => fakeWebStorage,
+      subtleCrypto: () => null,
+    });
+
+    await vaultNoCrypto.saveKey({
+      provider: 'gemini',
+      userId: 'user-a',
+      apiKey: 'AIzaMemoryFallbackOnlyKey',
+    });
+
+    expect((await vaultNoCrypto.loadRecord('gemini', 'user-a'))?.apiKey).toBe(
+      'AIzaMemoryFallbackOnlyKey'
+    );
+    // Zero entries written to webStorage when encryption is unavailable
+    expect(fakeWebStorage.map.size).toBe(0);
+
+    vaultNoCrypto.clearAllInMemory();
+    expect(await vaultNoCrypto.loadRecord('gemini', 'user-a')).toBeNull();
   });
 
   it('persists Native Android keys per userId, resets Verified on key replacement, and removes cleanly', async () => {

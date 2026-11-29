@@ -420,7 +420,7 @@ export function ProfileSettingsSheet() {
             <span>
               {isNative
                 ? 'Encrypted in Android Keystore on this device and strictly isolated to your account.'
-                : 'Stored in memory for this browser session only — never saved to localStorage, cookies, or database tables.'}
+                : 'Encrypted locally in this browser (AES-GCM) and scoped to your account across reloads — cleared when you sign out.'}
             </span>
           </div>
         </div>

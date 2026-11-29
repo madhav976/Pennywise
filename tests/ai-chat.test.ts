@@ -15,6 +15,18 @@ import {
   MAX_CHAT_HISTORY_MESSAGES,
   trimChatHistoryForModel,
 } from '@/lib/ai-chat';
+import {
+  createBlankConversation,
+  deleteConversationFromList,
+  deriveConversationTitleFromPrompt,
+  getAiConversationsStorageKey,
+  loadUserAiConversations,
+  renameConversationInList,
+  saveUserAiConversations,
+  upsertConversationMessages,
+  type AiConversation,
+  type AiConversationStorageLike,
+} from '@/lib/ai-chat-storage';
 import { POST as aiChatPost } from '@/app/api/ai/chat/route';
 
 function createMockSupabaseForUser() {
@@ -360,5 +372,142 @@ describe('Pennywise AI Financial Advisor Chat', () => {
     );
     expect(quotaRes.status).toBe(429);
     expect(await quotaRes.json()).toMatchObject({ code: 'QUOTA_EXCEEDED' });
+  });
+
+  it('persists unlimited user-scoped conversations, auto-titles from prompts, renames safely, deletes cleanly, and isolates users', () => {
+    const map = new Map<string, string>();
+    const fakeStorage: AiConversationStorageLike = {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => {
+        map.set(k, v);
+      },
+      removeItem: (k) => {
+        map.delete(k);
+      },
+    };
+
+    // 1. Create and persist 18 conversations (verifies unlimited saved conversations with recent-first ordering)
+    let list: AiConversation[] = [];
+    for (let i = 1; i <= 18; i++) {
+      const iso = `2026-11-${String(i).padStart(2, '0')}T10:00:00.000Z`;
+      list = upsertConversationMessages({
+        userId: 'user-a',
+        conversations: list,
+        conversationId: `conv-${i}`,
+        messages: [
+          {
+            id: `m-${i}`,
+            role: 'user',
+            content: `Monthly review #${i}: how much did I spend on groceries and bills?`,
+            createdAt: iso,
+          },
+        ],
+        nowIso: iso,
+      });
+    }
+
+    expect(list).toHaveLength(18);
+    expect(list[0].id).toBe('conv-18');
+    expect(list[17].id).toBe('conv-1');
+    expect(list[0].title).toBe(
+      deriveConversationTitleFromPrompt(
+        'Monthly review #18: how much did I spend on groceries and bills?'
+      )
+    );
+
+    saveUserAiConversations('user-a', list, 'conv-12', fakeStorage);
+
+    // Reload for user-a restores all 18 conversations and active conversation ID
+    const reloaded = loadUserAiConversations('user-a', fakeStorage);
+    expect(reloaded.conversations).toHaveLength(18);
+    expect(reloaded.activeConversationId).toBe('conv-12');
+
+    // Continuing an older conversation ('conv-3') bumps it to the top (most recent)
+    const continued = upsertConversationMessages({
+      userId: 'user-a',
+      conversations: reloaded.conversations,
+      conversationId: 'conv-3',
+      messages: [
+        ...reloaded.conversations.find((c) => c.id === 'conv-3')!.messages,
+        {
+          id: 'm-3-reply',
+          role: 'assistant',
+          content: 'You spent ₹4,200 on groceries.',
+          createdAt: '2026-11-29T12:00:00.000Z',
+        },
+      ],
+      nowIso: '2026-11-29T12:00:00.000Z',
+    });
+    expect(continued[0].id).toBe('conv-3');
+
+    // 2. Rename rejects empty/whitespace titles, applies custom title, and preserves custom title on future messages
+    const invalidRename = renameConversationInList({
+      conversations: continued,
+      conversationId: 'conv-3',
+      newTitle: '    ',
+    });
+    expect(invalidRename.ok).toBe(false);
+
+    const validRename = renameConversationInList({
+      conversations: continued,
+      conversationId: 'conv-3',
+      newTitle: '  Q4 Grocery Deep Dive  ',
+      nowIso: '2026-11-29T12:05:00.000Z',
+    });
+    expect(validRename.ok).toBe(true);
+    expect(validRename.conversations[0].title).toBe('Q4 Grocery Deep Dive');
+    expect(validRename.conversations[0].isCustomTitle).toBe(true);
+
+    const afterFollowUp = upsertConversationMessages({
+      userId: 'user-a',
+      conversations: validRename.conversations,
+      conversationId: 'conv-3',
+      messages: [
+        ...validRename.conversations[0].messages,
+        {
+          id: 'm-3-next',
+          role: 'user',
+          content: 'What about dining out?',
+          createdAt: '2026-11-29T12:10:00.000Z',
+        },
+      ],
+      nowIso: '2026-11-29T12:10:00.000Z',
+    });
+    expect(afterFollowUp[0].title).toBe('Q4 Grocery Deep Dive');
+
+    // 3. Delete active conversation falls back to most recent remaining; deleting non-active preserves active
+    const deletedNonActive = deleteConversationFromList({
+      conversations: afterFollowUp,
+      conversationId: 'conv-1',
+      currentActiveId: 'conv-3',
+    });
+    expect(deletedNonActive.conversations).toHaveLength(17);
+    expect(deletedNonActive.nextActiveId).toBe('conv-3');
+
+    const deletedActive = deleteConversationFromList({
+      conversations: deletedNonActive.conversations,
+      conversationId: 'conv-3',
+      currentActiveId: 'conv-3',
+    });
+    expect(deletedActive.conversations).toHaveLength(16);
+    expect(deletedActive.nextActiveId).toBe('conv-18');
+
+    // Deleting the sole remaining conversation returns nextActiveId = null (fresh blank chat state)
+    const blank = createBlankConversation('user-a', '2026-11-29T13:00:00.000Z');
+    const deletedLast = deleteConversationFromList({
+      conversations: [blank],
+      conversationId: blank.id,
+      currentActiveId: blank.id,
+    });
+    expect(deletedLast.conversations).toHaveLength(0);
+    expect(deletedLast.nextActiveId).toBeNull();
+
+    // 4. Strict user isolation: User B sees zero conversations from User A (even if foreign userId record is injected)
+    expect(loadUserAiConversations('user-b', fakeStorage).conversations).toHaveLength(0);
+    fakeStorage.setItem(
+      getAiConversationsStorageKey('user-b'),
+      JSON.stringify([afterFollowUp[0]]) // belongs to user-a
+    );
+    expect(loadUserAiConversations('user-b', fakeStorage).conversations).toHaveLength(0);
   });
 });

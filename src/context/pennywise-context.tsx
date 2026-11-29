@@ -76,10 +76,20 @@ import {
   clearAllInMemoryByokKeys,
   defaultByokVault,
   getByokRecordStatus,
+  revokeWebByokSessionOnSignOut,
   sanitizeByokApiKeyInput,
   testGeminiApiKeyConnection,
 } from '@/lib/ai-byok';
 import { type AiChatMessage } from '@/lib/ai-chat';
+import {
+  type AiConversation,
+  createBlankConversation,
+  deleteConversationFromList,
+  loadUserAiConversations,
+  renameConversationInList,
+  saveUserAiConversations,
+  upsertConversationMessages,
+} from '@/lib/ai-chat-storage';
 
 export type NavTab =
   | 'home'
@@ -171,10 +181,23 @@ interface PennywiseContextValue {
   ) => Promise<{ ok: boolean; error?: string; status?: AiByokStatus }>;
   removeByokKey: (provider: AiProviderId) => Promise<void>;
 
-  // AI Financial Advisor Chat (in-memory, strictly isolated per user & wiped on sign-out)
+  // AI Financial Advisor Chat (unlimited user-scoped saved conversations, isolated per userId)
+  aiConversations: AiConversation[];
+  activeAiConversationId: string | null;
+  activeAiConversation: AiConversation | null;
   aiChatMessages: AiChatMessage[];
-  setAiChatMessages: React.Dispatch<React.SetStateAction<AiChatMessage[]>>;
-  clearAiChatMessages: () => void;
+  startNewAiConversation: () => void;
+  selectAiConversation: (conversationId: string) => void;
+  ensureActiveAiConversationId: () => string;
+  setConversationMessages: (
+    conversationId: string,
+    updater: AiChatMessage[] | ((prev: AiChatMessage[]) => AiChatMessage[])
+  ) => void;
+  renameAiConversation: (
+    conversationId: string,
+    newTitle: string
+  ) => { ok: boolean; error?: string };
+  deleteAiConversation: (conversationId: string) => void;
 
   // Filter presets when navigating from Accounts or Categories
   transactionFilters: {
@@ -420,7 +443,10 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [geminiByokStatus, setGeminiByokStatus] =
     useState<AiByokStatus>('not_configured');
-  const [aiChatMessages, setAiChatMessages] = useState<AiChatMessage[]>([]);
+  const [aiConversations, setAiConversations] = useState<AiConversation[]>([]);
+  const [activeAiConversationId, setActiveAiConversationId] = useState<
+    string | null
+  >(null);
   const prevByokUserIdRef = useRef<string | null>(null);
 
   const [isAddExpenseSheetOpen, setIsAddExpenseSheetOpen] = useState(false);
@@ -532,11 +558,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
     setIsSettingsOpen(false);
   }, []);
 
-  const clearAiChatMessages = useCallback(() => {
-    setAiChatMessages([]);
-  }, []);
-
-  // Hydrate & strictly isolate BYOK state and AI Chat messages whenever the authenticated user changes
+  // Hydrate & strictly isolate BYOK state and AI Chat conversations whenever the authenticated user changes
   useEffect(() => {
     const activeUserId = user?.id || null;
     if (
@@ -544,15 +566,21 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       prevByokUserIdRef.current !== activeUserId
     ) {
       clearAllInMemoryByokKeys();
-      setAiChatMessages([]);
+      setAiConversations([]);
+      setActiveAiConversationId(null);
     }
     prevByokUserIdRef.current = activeUserId;
 
     if (!activeUserId) {
       setGeminiByokStatus('not_configured');
-      setAiChatMessages([]);
+      setAiConversations([]);
+      setActiveAiConversationId(null);
       return;
     }
+
+    const loadedChats = loadUserAiConversations(activeUserId);
+    setAiConversations(loadedChats.conversations);
+    setActiveAiConversationId(loadedChats.activeConversationId);
 
     let cancelled = false;
     void (async () => {
@@ -566,6 +594,123 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [user?.id]);
+
+  const activeAiConversation = useMemo(
+    () =>
+      activeAiConversationId
+        ? aiConversations.find((c) => c.id === activeAiConversationId) || null
+        : null,
+    [aiConversations, activeAiConversationId]
+  );
+
+  const aiChatMessages = useMemo(
+    () => activeAiConversation?.messages || [],
+    [activeAiConversation]
+  );
+
+  const startNewAiConversation = useCallback(() => {
+    setActiveAiConversationId(null);
+    if (user?.id) {
+      saveUserAiConversations(user.id, aiConversations, null);
+    }
+  }, [user?.id, aiConversations]);
+
+  const selectAiConversation = useCallback(
+    (conversationId: string) => {
+      setActiveAiConversationId(conversationId);
+      if (user?.id) {
+        saveUserAiConversations(user.id, aiConversations, conversationId);
+      }
+    },
+    [user?.id, aiConversations]
+  );
+
+  const ensureActiveAiConversationId = useCallback((): string => {
+    if (activeAiConversationId) {
+      return activeAiConversationId;
+    }
+    const fresh = createBlankConversation(user?.id || 'anonymous');
+    setActiveAiConversationId(fresh.id);
+    return fresh.id;
+  }, [activeAiConversationId, user?.id]);
+
+  const setConversationMessages = useCallback(
+    (
+      conversationId: string,
+      updater: AiChatMessage[] | ((prev: AiChatMessage[]) => AiChatMessage[])
+    ) => {
+      const activeUserId = user?.id;
+      if (!activeUserId) return;
+
+      setAiConversations((prevList) => {
+        const currentConv = prevList.find((c) => c.id === conversationId);
+        const prevMessages = currentConv?.messages || [];
+        const nextMessages =
+          typeof updater === 'function' ? updater(prevMessages) : updater;
+
+        const nextList = upsertConversationMessages({
+          userId: activeUserId,
+          conversations: prevList,
+          conversationId,
+          messages: nextMessages,
+        });
+
+        saveUserAiConversations(activeUserId, nextList, conversationId);
+        return nextList;
+      });
+    },
+    [user?.id]
+  );
+
+  const renameAiConversation = useCallback(
+    (
+      conversationId: string,
+      newTitle: string
+    ): { ok: boolean; error?: string } => {
+      const activeUserId = user?.id;
+      if (!activeUserId) {
+        return { ok: false, error: 'Please sign in first.' };
+      }
+
+      const result = renameConversationInList({
+        conversations: aiConversations,
+        conversationId,
+        newTitle,
+      });
+
+      if (!result.ok) {
+        return { ok: false, error: result.error };
+      }
+
+      setAiConversations(result.conversations);
+      saveUserAiConversations(
+        activeUserId,
+        result.conversations,
+        activeAiConversationId
+      );
+      return { ok: true };
+    },
+    [user?.id, aiConversations, activeAiConversationId]
+  );
+
+  const deleteAiConversation = useCallback(
+    (conversationId: string) => {
+      const activeUserId = user?.id;
+      if (!activeUserId) return;
+
+      const { conversations: remaining, nextActiveId } =
+        deleteConversationFromList({
+          conversations: aiConversations,
+          conversationId,
+          currentActiveId: activeAiConversationId,
+        });
+
+      setAiConversations(remaining);
+      setActiveAiConversationId(nextActiveId);
+      saveUserAiConversations(activeUserId, remaining, nextActiveId);
+    },
+    [user?.id, aiConversations, activeAiConversationId]
+  );
 
   const loadActiveByokKey = useCallback(
     async (provider: AiProviderId = 'gemini'): Promise<string | null> => {
@@ -1139,8 +1284,9 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
         });
       },
       onClearLocalState: () => {
-        clearAllInMemoryByokKeys();
-        setAiChatMessages([]);
+        revokeWebByokSessionOnSignOut(user?.id);
+        setAiConversations([]);
+        setActiveAiConversationId(null);
         setIsSettingsOpen(false);
         setGeminiByokStatus('not_configured');
         setIsAddExpenseSheetOpen(false);
@@ -3019,9 +3165,16 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       saveByokKey,
       testAndSaveByokKey,
       removeByokKey,
+      aiConversations,
+      activeAiConversationId,
+      activeAiConversation,
       aiChatMessages,
-      setAiChatMessages,
-      clearAiChatMessages,
+      startNewAiConversation,
+      selectAiConversation,
+      ensureActiveAiConversationId,
+      setConversationMessages,
+      renameAiConversation,
+      deleteAiConversation,
       transactionFilters,
       setTransactionFilters,
       signIn,
@@ -3083,9 +3236,16 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       saveByokKey,
       testAndSaveByokKey,
       removeByokKey,
+      aiConversations,
+      activeAiConversationId,
+      activeAiConversation,
       aiChatMessages,
-      setAiChatMessages,
-      clearAiChatMessages,
+      startNewAiConversation,
+      selectAiConversation,
+      ensureActiveAiConversationId,
+      setConversationMessages,
+      renameAiConversation,
+      deleteAiConversation,
       transactionFilters,
       signIn,
       signUp,

@@ -26,9 +26,20 @@ export interface NativeSecureStorageAdapter {
   removeItem: (key: string) => Promise<void>;
 }
 
+export interface WebStorageLike {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+  key?: (index: number) => string | null;
+  readonly length?: number;
+}
+
 export interface ByokVaultDeps {
   isNativePlatform: () => boolean;
   nativeStorage: NativeSecureStorageAdapter;
+  webStorage?: () => WebStorageLike | null;
+  subtleCrypto?: () => SubtleCrypto | null;
+  getRandomBytes?: (length: number) => Uint8Array;
 }
 
 export function buildByokStorageKey(
@@ -40,6 +51,25 @@ export function buildByokStorageKey(
     throw new Error('Cannot access BYOK storage without an authenticated userId.');
   }
   return `pennywise:byok:${provider}:${cleanUserId}`;
+}
+
+export function buildWebEncryptedRecordKey(
+  provider: AiProviderId,
+  userId: string
+): string {
+  const cleanUserId = typeof userId === 'string' ? userId.trim() : '';
+  if (!cleanUserId) {
+    throw new Error('Cannot access BYOK storage without an authenticated userId.');
+  }
+  return `pennywise:byok:enc:v1:${provider}:${cleanUserId}`;
+}
+
+export function buildWebUserKeyMaterialStorageKey(userId: string): string {
+  const cleanUserId = typeof userId === 'string' ? userId.trim() : '';
+  if (!cleanUserId) {
+    throw new Error('Cannot access BYOK key material without an authenticated userId.');
+  }
+  return `pennywise:byok:kmat:v1:${cleanUserId}`;
 }
 
 export function sanitizeByokApiKeyInput(raw: string): string | null {
@@ -64,6 +94,29 @@ export function getByokRecordStatus(
   return record.verified ? 'verified' : 'configured';
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  if (typeof Buffer !== 'undefined') {
+    return new Uint8Array(Buffer.from(b64, 'base64'));
+  }
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 const defaultNativeStorageAdapter: NativeSecureStorageAdapter = {
   getItem: async (key: string) => {
     try {
@@ -84,22 +137,235 @@ const defaultNativeStorageAdapter: NativeSecureStorageAdapter = {
   },
 };
 
+function defaultWebStorage(): WebStorageLike | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return null;
+}
+
+function defaultSubtleCrypto(): SubtleCrypto | null {
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
+      return globalThis.crypto.subtle;
+    }
+  } catch {
+    // Ignore in non-secure contexts
+  }
+  return null;
+}
+
+function defaultRandomBytes(length: number): Uint8Array {
+  const arr = new Uint8Array(length);
+  globalThis.crypto.getRandomValues(arr);
+  return arr;
+}
+
+interface EncryptedWebEnvelope {
+  v: 1;
+  alg: 'AES-GCM';
+  iv: string;
+  ct: string;
+}
+
 /**
  * Creates a user-scoped BYOK vault instance:
- * - Web (`isNativePlatform() === false`): stores keys strictly in-memory (`Map`).
- *   NEVER writes to `localStorage`, `sessionStorage`, cookies, IndexedDB, or
- *   `@aparajita/capacitor-secure-storage`'s web fallback.
  * - Native Capacitor Android (`isNativePlatform() === true`): persists encrypted
  *   records via Android Keystore (`@aparajita/capacitor-secure-storage`) strictly
  *   namespaced by `pennywise:byok:${provider}:${userId}`.
+ * - Web (`isNativePlatform() === false`): encrypts the record with Web Crypto
+ *   `AES-GCM` (256-bit key derived from per-user random key material + user/provider
+ *   AAD authentication tag + fresh 96-bit random IV per write) so reloading or
+ *   reopening the browser restores the user's key & `Verified` status without ever
+ *   storing plaintext API keys. Falls back safely to in-memory only if Web Crypto
+ *   is unavailable. Revokes Web key material on explicit sign-out.
  */
-export function createByokVault(
-  deps: ByokVaultDeps = {
-    isNativePlatform: isCapacitorNative,
-    nativeStorage: defaultNativeStorageAdapter,
-  }
-) {
+export function createByokVault(deps?: Partial<ByokVaultDeps>) {
+  const resolvedDeps: ByokVaultDeps = {
+    isNativePlatform: deps?.isNativePlatform ?? isCapacitorNative,
+    nativeStorage: deps?.nativeStorage ?? defaultNativeStorageAdapter,
+    webStorage: deps?.webStorage ?? defaultWebStorage,
+    subtleCrypto: deps?.subtleCrypto ?? defaultSubtleCrypto,
+    getRandomBytes: deps?.getRandomBytes ?? defaultRandomBytes,
+  };
+
   const memoryStore = new Map<string, AiByokRecord>();
+  const derivedCryptoKeyCache = new Map<string, CryptoKey>();
+
+  async function getOrCreateWebAesKey(
+    userId: string,
+    createIfMissing: boolean
+  ): Promise<CryptoKey | null> {
+    const cleanUserId = userId.trim();
+    const cachedKey = derivedCryptoKeyCache.get(cleanUserId);
+    if (cachedKey) return cachedKey;
+
+    const subtle = resolvedDeps.subtleCrypto?.() ?? null;
+    const storage = resolvedDeps.webStorage?.() ?? null;
+    if (!subtle || !storage) {
+      return null;
+    }
+
+    const kmatKey = buildWebUserKeyMaterialStorageKey(cleanUserId);
+    let rawMaterialB64 = storage.getItem(kmatKey);
+
+    if (!rawMaterialB64) {
+      if (!createIfMissing) {
+        return null;
+      }
+      const randomSecret = (resolvedDeps.getRandomBytes ?? defaultRandomBytes)(32);
+      rawMaterialB64 = bytesToBase64(randomSecret);
+      try {
+        storage.setItem(kmatKey, rawMaterialB64);
+      } catch {
+        return null;
+      }
+    }
+
+    try {
+      const secretBytes = base64ToBytes(rawMaterialB64);
+      const baseKey = await subtle.importKey(
+        'raw',
+        secretBytes as BufferSource,
+        'PBKDF2',
+        false,
+        ['deriveKey']
+      );
+
+      const encoder = new TextEncoder();
+      const salt = encoder.encode(`pennywise:byok:pbkdf2:v1:${cleanUserId}`);
+
+      const aesKey = await subtle.deriveKey(
+        {
+          name: 'PBKDF2',
+          salt: salt as BufferSource,
+          iterations: 100_000,
+          hash: 'SHA-256',
+        },
+        baseKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+
+      derivedCryptoKeyCache.set(cleanUserId, aesKey);
+      return aesKey;
+    } catch {
+      return null;
+    }
+  }
+
+  async function encryptWebRecord(
+    record: AiByokRecord
+  ): Promise<EncryptedWebEnvelope | null> {
+    const subtle = resolvedDeps.subtleCrypto?.() ?? null;
+    if (!subtle) return null;
+
+    const aesKey = await getOrCreateWebAesKey(record.userId, true);
+    if (!aesKey) return null;
+
+    const iv = (resolvedDeps.getRandomBytes ?? defaultRandomBytes)(12);
+    const encoder = new TextEncoder();
+    const aad = encoder.encode(
+      `pennywise:byok:aad:v1:${record.provider}:${record.userId}`
+    );
+    const plaintext = encoder.encode(
+      JSON.stringify({
+        apiKey: record.apiKey,
+        verified: record.verified,
+        updatedAt: record.updatedAt,
+      })
+    );
+
+    const cipherBuffer = await subtle.encrypt(
+      {
+        name: 'AES-GCM',
+        iv: iv as BufferSource,
+        additionalData: aad as BufferSource,
+        tagLength: 128,
+      },
+      aesKey,
+      plaintext as BufferSource
+    );
+
+    return {
+      v: 1,
+      alg: 'AES-GCM',
+      iv: bytesToBase64(iv),
+      ct: bytesToBase64(new Uint8Array(cipherBuffer)),
+    };
+  }
+
+  async function decryptWebRecord(
+    provider: AiProviderId,
+    userId: string,
+    rawEnvelope: string
+  ): Promise<AiByokRecord | null> {
+    const subtle = resolvedDeps.subtleCrypto?.() ?? null;
+    if (!subtle) return null;
+
+    let parsedEnv: Partial<EncryptedWebEnvelope> | null = null;
+    try {
+      parsedEnv = JSON.parse(rawEnvelope);
+    } catch {
+      return null;
+    }
+
+    if (
+      !parsedEnv ||
+      parsedEnv.v !== 1 ||
+      parsedEnv.alg !== 'AES-GCM' ||
+      typeof parsedEnv.iv !== 'string' ||
+      typeof parsedEnv.ct !== 'string'
+    ) {
+      return null;
+    }
+
+    const aesKey = await getOrCreateWebAesKey(userId, false);
+    if (!aesKey) return null;
+
+    try {
+      const encoder = new TextEncoder();
+      const aad = encoder.encode(
+        `pennywise:byok:aad:v1:${provider}:${userId.trim()}`
+      );
+      const plainBuffer = await subtle.decrypt(
+        {
+          name: 'AES-GCM',
+          iv: base64ToBytes(parsedEnv.iv) as BufferSource,
+          additionalData: aad as BufferSource,
+          tagLength: 128,
+        },
+        aesKey,
+        base64ToBytes(parsedEnv.ct) as BufferSource
+      );
+
+      const decoded = JSON.parse(new TextDecoder().decode(plainBuffer)) as {
+        apiKey?: string;
+        verified?: boolean;
+        updatedAt?: string;
+      };
+      const cleanKey = sanitizeByokApiKeyInput(decoded?.apiKey || '');
+      if (!cleanKey) return null;
+
+      return {
+        provider,
+        userId: userId.trim(),
+        apiKey: cleanKey,
+        verified: Boolean(decoded?.verified),
+        updatedAt:
+          typeof decoded?.updatedAt === 'string'
+            ? decoded.updatedAt
+            : new Date().toISOString(),
+      };
+    } catch {
+      return null;
+    }
+  }
 
   async function loadRecord(
     provider: AiProviderId,
@@ -113,37 +379,46 @@ export function createByokVault(
       return { ...inMemory };
     }
 
-    // Strictly skip native plugin on Web so localStorage is NEVER touched
-    if (!deps.isNativePlatform()) {
-      return null;
-    }
+    if (resolvedDeps.isNativePlatform()) {
+      const raw = await resolvedDeps.nativeStorage.getItem(storageKey);
+      if (!raw) return null;
 
-    const raw = await deps.nativeStorage.getItem(storageKey);
-    if (!raw) {
-      return null;
-    }
+      try {
+        const parsed = JSON.parse(raw) as Partial<AiByokRecord> | null;
+        const cleanKey = sanitizeByokApiKeyInput(parsed?.apiKey || '');
+        if (!cleanKey) return null;
 
-    try {
-      const parsed = JSON.parse(raw) as Partial<AiByokRecord> | null;
-      const cleanKey = sanitizeByokApiKeyInput(parsed?.apiKey || '');
-      if (!cleanKey) {
+        const record: AiByokRecord = {
+          provider,
+          userId: userId.trim(),
+          apiKey: cleanKey,
+          verified: Boolean(parsed?.verified),
+          updatedAt:
+            typeof parsed?.updatedAt === 'string'
+              ? parsed.updatedAt
+              : new Date().toISOString(),
+        };
+        memoryStore.set(storageKey, record);
+        return { ...record };
+      } catch {
         return null;
       }
-      const record: AiByokRecord = {
-        provider,
-        userId: userId.trim(),
-        apiKey: cleanKey,
-        verified: Boolean(parsed?.verified),
-        updatedAt:
-          typeof parsed?.updatedAt === 'string'
-            ? parsed.updatedAt
-            : new Date().toISOString(),
-      };
-      memoryStore.set(storageKey, record);
-      return { ...record };
-    } catch {
-      return null;
     }
+
+    // Web path: load & decrypt AES-GCM user-scoped envelope
+    const webStore = resolvedDeps.webStorage?.() ?? null;
+    if (!webStore) return null;
+
+    const encKey = buildWebEncryptedRecordKey(provider, userId);
+    const rawEnvelope = webStore.getItem(encKey);
+    if (!rawEnvelope) return null;
+
+    const decrypted = await decryptWebRecord(provider, userId, rawEnvelope);
+    if (decrypted) {
+      memoryStore.set(storageKey, decrypted);
+      return { ...decrypted };
+    }
+    return null;
   }
 
   function getCachedRecordSync(
@@ -168,8 +443,10 @@ export function createByokVault(
     }
 
     const storageKey = buildByokStorageKey(params.provider, params.userId);
-    const existing = memoryStore.get(storageKey);
-    // Replacing an existing key with a different value resets verified -> false unless explicitly verified now
+    const existing =
+      memoryStore.get(storageKey) ||
+      (await loadRecord(params.provider, params.userId));
+
     const isSameKey = existing?.apiKey === cleanKey;
     const verified =
       params.verified !== undefined
@@ -188,8 +465,8 @@ export function createByokVault(
 
     memoryStore.set(storageKey, record);
 
-    if (deps.isNativePlatform()) {
-      await deps.nativeStorage.setItem(
+    if (resolvedDeps.isNativePlatform()) {
+      await resolvedDeps.nativeStorage.setItem(
         storageKey,
         JSON.stringify({
           apiKey: record.apiKey,
@@ -197,6 +474,21 @@ export function createByokVault(
           updatedAt: record.updatedAt,
         })
       );
+    } else {
+      const webStore = resolvedDeps.webStorage?.() ?? null;
+      if (webStore) {
+        const envelope = await encryptWebRecord(record);
+        if (envelope) {
+          try {
+            webStore.setItem(
+              buildWebEncryptedRecordKey(params.provider, params.userId),
+              JSON.stringify(envelope)
+            );
+          } catch {
+            // Ignore quota errors; in-memory copy remains active for current session
+          }
+        }
+      }
     }
 
     return { ...record };
@@ -225,17 +517,71 @@ export function createByokVault(
     const storageKey = buildByokStorageKey(provider, userId);
     memoryStore.delete(storageKey);
 
-    if (deps.isNativePlatform()) {
-      await deps.nativeStorage.removeItem(storageKey);
+    if (resolvedDeps.isNativePlatform()) {
+      await resolvedDeps.nativeStorage.removeItem(storageKey);
+    } else {
+      const webStore = resolvedDeps.webStorage?.() ?? null;
+      if (webStore) {
+        try {
+          webStore.removeItem(buildWebEncryptedRecordKey(provider, userId));
+        } catch {
+          // Ignore storage errors
+        }
+      }
     }
   }
 
   /**
-   * Immediately wipes all in-memory key material across all users/providers.
-   * Invoked on sign-out and account transitions.
+   * Immediately wipes all in-memory key & CryptoKey caches across all users.
+   * Safe to call on account transitions without destroying another user's persisted
+   * encrypted envelope.
    */
   function clearAllInMemory(): void {
     memoryStore.clear();
+    derivedCryptoKeyCache.clear();
+  }
+
+  /**
+   * Revokes & removes Web encrypted BYOK storage on explicit sign-out so shared
+   * browsers never retain active key material after signing out (Native Android
+   * keeps Keystore entries strictly isolated per userId).
+   */
+  function revokeWebSessionKeys(userId?: string): void {
+    clearAllInMemory();
+    if (resolvedDeps.isNativePlatform()) {
+      return;
+    }
+    const webStore = resolvedDeps.webStorage?.() ?? null;
+    if (!webStore) return;
+
+    try {
+      if (userId && userId.trim()) {
+        const cleanId = userId.trim();
+        webStore.removeItem(buildWebEncryptedRecordKey('gemini', cleanId));
+        webStore.removeItem(buildWebUserKeyMaterialStorageKey(cleanId));
+        return;
+      }
+
+      // If no specific userId was supplied, purge all Pennywise Web BYOK keys
+      if (typeof webStore.length === 'number' && typeof webStore.key === 'function') {
+        const keysToDelete: string[] = [];
+        for (let i = 0; i < webStore.length; i++) {
+          const k = webStore.key(i);
+          if (
+            k &&
+            (k.startsWith('pennywise:byok:enc:v1:') ||
+              k.startsWith('pennywise:byok:kmat:v1:'))
+          ) {
+            keysToDelete.push(k);
+          }
+        }
+        for (const k of keysToDelete) {
+          webStore.removeItem(k);
+        }
+      }
+    } catch {
+      // Ignore storage cleanup errors
+    }
   }
 
   return {
@@ -245,6 +591,7 @@ export function createByokVault(
     markVerified,
     removeKey,
     clearAllInMemory,
+    revokeWebSessionKeys,
   };
 }
 
@@ -252,6 +599,10 @@ export const defaultByokVault = createByokVault();
 
 export function clearAllInMemoryByokKeys(): void {
   defaultByokVault.clearAllInMemory();
+}
+
+export function revokeWebByokSessionOnSignOut(userId?: string): void {
+  defaultByokVault.revokeWebSessionKeys(userId);
 }
 
 export interface ValidateGeminiKeyResponse {
