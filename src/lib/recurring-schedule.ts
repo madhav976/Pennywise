@@ -626,6 +626,76 @@ export function calculateRecurringCommitmentSummary(
   };
 }
 
+export interface RecurringHomeNextBill {
+  scheduleId: string;
+  name: string;
+  amount: number;
+  nextDueDate: string;
+  displayStatus: 'overdue' | 'due' | 'scheduled';
+  daysUntilDue: number;
+}
+
+export interface RecurringHomeSummary {
+  activeCount: number;
+  dueNowCount: number;
+  monthlyTotal: number;
+  nextBill: RecurringHomeNextBill | null;
+}
+
+/**
+ * Composes `calculateRecurringCommitmentSummary` and `getScheduleDisplayState`
+ * into a compact summary tailored for the Home screen's single-row Recurring widget.
+ */
+export function buildRecurringHomeSummary(
+  schedules: ReadonlyArray<RecurringExpenseSchedule>,
+  occurrences: ReadonlyArray<RecurringPaymentOccurrence> = [],
+  today: string = getLocalTodayDateString()
+): RecurringHomeSummary {
+  const commitment = calculateRecurringCommitmentSummary(
+    schedules,
+    occurrences,
+    today
+  );
+
+  const candidates: RecurringHomeNextBill[] = [];
+  for (const schedule of schedules) {
+    if (schedule.status !== 'active') continue;
+    const display = getScheduleDisplayState(schedule, occurrences, today);
+    if (
+      !display.nextDueDate ||
+      display.daysUntilDue === null ||
+      (display.displayStatus !== 'overdue' &&
+        display.displayStatus !== 'due' &&
+        display.displayStatus !== 'scheduled')
+    ) {
+      continue;
+    }
+
+    candidates.push({
+      scheduleId: schedule.id,
+      name: schedule.name,
+      amount: roundMoney(schedule.amount),
+      nextDueDate: display.nextDueDate,
+      displayStatus: display.displayStatus,
+      daysUntilDue: display.daysUntilDue,
+    });
+  }
+
+  candidates.sort((a, b) => {
+    if (a.nextDueDate !== b.nextDueDate) {
+      return a.nextDueDate.localeCompare(b.nextDueDate);
+    }
+    return a.name.localeCompare(b.name);
+  });
+
+  return {
+    activeCount: commitment.activeCount,
+    dueNowCount: commitment.dueNowCount,
+    monthlyTotal: commitment.monthlyTotal,
+    nextBill: candidates[0] ?? null,
+  };
+}
+
 export interface RecurringScheduleValidationInput {
   name: string;
   amount: number | string;

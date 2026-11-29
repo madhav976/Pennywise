@@ -662,3 +662,149 @@ export function evaluateHorizontalSwipe(
 
   return input.deltaX < 0 ? 1 : -1;
 }
+
+export interface UpcomingWindowDay {
+  date: string; // YYYY-MM-DD
+  dayNumber: number;
+  weekdayLabel: string;
+  isToday: boolean;
+  dots: CalendarEventDotKind[];
+  itemCount: number;
+  dueAndScheduledOut: number;
+}
+
+export interface UpcomingCalendarWindowData {
+  today: string;
+  windowStart: string;
+  windowEnd: string;
+  days: UpcomingWindowDay[];
+  dueTotal: number;
+  itemCount: number;
+  upcomingItems: FinancialCalendarItem[];
+}
+
+const UPCOMING_BADGE_SORT_ORDER: Record<CalendarEventBadge, number> = {
+  overdue: 0,
+  due: 1,
+  scheduled: 2,
+  goal: 3,
+  income: 4,
+  completed: 5,
+  skipped: 6,
+  cancelled: 7,
+};
+
+/**
+ * Builds a rolling N-day window (default 7 days) starting from `today`,
+ * safely spanning month and year boundaries by composing `buildFinancialCalendarMonthData`.
+ */
+export function buildUpcomingWindow(params: {
+  today?: string;
+  windowDays?: number;
+  accounts: ReadonlyArray<Account>;
+  transactions: ReadonlyArray<Transaction>;
+  recurringSchedules: ReadonlyArray<RecurringExpenseSchedule>;
+  recurringOccurrences: ReadonlyArray<RecurringPaymentOccurrence>;
+  goals: ReadonlyArray<SavingsGoal>;
+  recurringGoalRules: ReadonlyArray<RecurringContribution>;
+}): UpcomingCalendarWindowData {
+  const {
+    today = getLocalTodayDateString(),
+    windowDays = 7,
+    accounts,
+    transactions,
+    recurringSchedules,
+    recurringOccurrences,
+    goals,
+    recurringGoalRules,
+  } = params;
+
+  const count = Math.max(1, Math.min(31, Math.floor(windowDays)));
+  const dates: string[] = [];
+  for (let i = 0; i < count; i++) {
+    dates.push(addCalendarDays(today, i));
+  }
+
+  // Collect unique (year, month) pairs touched by this rolling window (1 or 2 months)
+  const monthKeys = new Map<string, { year: number; month: number }>();
+  for (const iso of dates) {
+    const parsed = parseCalendarDate(iso);
+    if (!parsed) continue;
+    const key = `${parsed.year}-${parsed.month}`;
+    if (!monthKeys.has(key)) {
+      monthKeys.set(key, { year: parsed.year, month: parsed.month });
+    }
+  }
+
+  const monthDataList: FinancialCalendarMonthData[] = [];
+  for (const { year, month } of monthKeys.values()) {
+    monthDataList.push(
+      buildFinancialCalendarMonthData({
+        year,
+        month,
+        today,
+        accounts,
+        transactions,
+        recurringSchedules,
+        recurringOccurrences,
+        goals,
+        recurringGoalRules,
+      })
+    );
+  }
+
+  const days: UpcomingWindowDay[] = [];
+  const upcomingItems: FinancialCalendarItem[] = [];
+  let dueTotalDec = new Decimal(0);
+
+  for (const date of dates) {
+    const parsed = parseCalendarDate(date)!;
+    // Prefer the monthData whose own month matches `date`
+    const matchingMonth =
+      monthDataList.find(
+        (m) => m.year === parsed.year && m.month === parsed.month
+      ) || monthDataList[0];
+
+    const summary = matchingMonth?.daySummaries[date];
+    const dayItems = (matchingMonth?.itemsByDate[date] || []).filter(
+      (item) => item.badge !== 'skipped' && item.badge !== 'cancelled'
+    );
+
+    const dayDueOut = summary?.dueAndScheduledOut ?? 0;
+    dueTotalDec = dueTotalDec.plus(toDecimal(dayDueOut));
+
+    days.push({
+      date,
+      dayNumber: parsed.day,
+      weekdayLabel: WEEKDAY_SHORT_LABELS[getWeekdayIndex(date)],
+      isToday: date === today,
+      dots: summary?.dots ?? [],
+      itemCount: dayItems.length,
+      dueAndScheduledOut: dayDueOut,
+    });
+
+    for (const item of dayItems) {
+      upcomingItems.push(item);
+    }
+  }
+
+  upcomingItems.sort((a, b) => {
+    if (a.date !== b.date) {
+      return a.date.localeCompare(b.date);
+    }
+    const rankDiff =
+      UPCOMING_BADGE_SORT_ORDER[a.badge] - UPCOMING_BADGE_SORT_ORDER[b.badge];
+    if (rankDiff !== 0) return rankDiff;
+    return a.title.localeCompare(b.title);
+  });
+
+  return {
+    today,
+    windowStart: dates[0],
+    windowEnd: dates[dates.length - 1],
+    days,
+    dueTotal: roundMoney(dueTotalDec),
+    itemCount: upcomingItems.length,
+    upcomingItems,
+  };
+}

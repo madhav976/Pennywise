@@ -14,6 +14,8 @@ import {
   MonthlySpendingAreaChart,
   PreviousMonthComparisonChart,
 } from '@/components/charts/pennywise-charts';
+import { HomeCalendarWidget } from '@/components/home/home-calendar-widget';
+import { HomeRecurringWidget } from '@/components/home/home-recurring-widget';
 import { TransactionDetailSheet } from '@/components/transactions/transaction-detail-sheet';
 import {
   ChartCardSkeleton,
@@ -432,7 +434,15 @@ export function HomeScreen() {
         </div>
       )}
 
-      {/* 3. SPENDING ANALYTICS (With Pill Switcher for Progressive Disclosure) */}
+      {/* 3. UPCOMING: FINANCIAL CALENDAR & COMPACT RECURRING WIDGETS (hidden during first-account onboarding) */}
+      {accounts.length > 0 && (
+        <div className="space-y-3">
+          <HomeCalendarWidget />
+          <HomeRecurringWidget />
+        </div>
+      )}
+
+      {/* 4. SPENDING ANALYTICS (With Pill Switcher for Progressive Disclosure) */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-[#191B19]">
@@ -498,86 +508,6 @@ export function HomeScreen() {
                 }}
               />
             )}
-          </div>
-        )}
-      </section>
-
-      {/* 4. SAVINGS GOALS PREVIEW */}
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[#191B19]">Savings Goals</h2>
-          <button
-            type="button"
-            onClick={() => setActiveTab('goals')}
-            className="text-xs font-semibold text-[#191B19] inline-flex items-center gap-1"
-          >
-            <span>{goals.length > 0 ? 'Manage All' : 'Create Goal'}</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        {goals.length === 0 ? (
-          <div className="bg-white rounded-[24px] p-4 border border-[#E7EBE5] flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-[#EBF0E9] flex items-center justify-center text-[#191B19] shrink-0">
-                <Target className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="text-xs font-semibold text-[#191B19]">
-                  No active savings goals
-                </p>
-                <p className="text-[11px] text-[#777F77]">
-                  Save toward a phone, laptop, or trip
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab('goals')}
-              className="px-3.5 py-2 rounded-full bg-[#191B19] text-white text-xs font-semibold shrink-0"
-            >
-              + Goal
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {goals.slice(0, 2).map((goal) => {
-              const metrics = calculateGoalMetrics(goal);
-              return (
-                <button
-                  key={goal.id}
-                  type="button"
-                  onClick={() => setActiveTab('goals')}
-                  className="w-full text-left bg-white rounded-[26px] p-4 border border-[#E7EBE5] shadow-pw-card space-y-3 active:scale-[0.99] transition-transform"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-2xl bg-[#EBF0E9] flex items-center justify-center text-[#191B19]">
-                        <PwIcon name={goal.icon} className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-semibold text-[#191B19]">
-                          {goal.name}
-                        </p>
-                        <p className="text-[11px] text-[#777F77]">
-                          {formatCurrency(metrics.savedAmount, currency)} /{' '}
-                          {formatCurrency(metrics.targetAmount, currency)}
-                        </p>
-                      </div>
-                    </div>
-                    <PercentagePillBadge
-                      percentage={metrics.percentage}
-                      variant="lime"
-                    />
-                  </div>
-                  <SegmentedCapsuleBar
-                    percentage={metrics.percentage}
-                    segments={8}
-                    activeColor="charcoal"
-                  />
-                </button>
-              );
-            })}
           </div>
         )}
       </section>
@@ -669,6 +599,86 @@ export function HomeScreen() {
                       {tx.transactionDate}
                     </p>
                   </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 6. SAVINGS GOALS PREVIEW */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-[#191B19]">Savings Goals</h2>
+          <button
+            type="button"
+            onClick={() => setActiveTab('goals')}
+            className="text-xs font-semibold text-[#191B19] inline-flex items-center gap-1"
+          >
+            <span>{goals.length > 0 ? 'Manage All' : 'Create Goal'}</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {goals.length === 0 ? (
+          <div className="bg-white rounded-[24px] p-4 border border-[#E7EBE5] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#EBF0E9] flex items-center justify-center text-[#191B19] shrink-0">
+                <Target className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-[#191B19]">
+                  No active savings goals
+                </p>
+                <p className="text-[11px] text-[#777F77]">
+                  Save toward a phone, laptop, or trip
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('goals')}
+              className="px-3.5 py-2 rounded-full bg-[#191B19] text-white text-xs font-semibold shrink-0"
+            >
+              + Goal
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {goals.slice(0, 2).map((goal) => {
+              const metrics = calculateGoalMetrics(goal);
+              return (
+                <button
+                  key={goal.id}
+                  type="button"
+                  onClick={() => setActiveTab('goals')}
+                  className="w-full text-left bg-white rounded-[26px] p-4 border border-[#E7EBE5] shadow-pw-card space-y-3 active:scale-[0.99] transition-transform"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-2xl bg-[#EBF0E9] flex items-center justify-center text-[#191B19]">
+                        <PwIcon name={goal.icon} className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold text-[#191B19]">
+                          {goal.name}
+                        </p>
+                        <p className="text-[11px] text-[#777F77]">
+                          {formatCurrency(metrics.savedAmount, currency)} /{' '}
+                          {formatCurrency(metrics.targetAmount, currency)}
+                        </p>
+                      </div>
+                    </div>
+                    <PercentagePillBadge
+                      percentage={metrics.percentage}
+                      variant="lime"
+                    />
+                  </div>
+                  <SegmentedCapsuleBar
+                    percentage={metrics.percentage}
+                    segments={8}
+                    activeColor="charcoal"
+                  />
                 </button>
               );
             })}

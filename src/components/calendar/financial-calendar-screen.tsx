@@ -118,6 +118,8 @@ export function FinancialCalendarScreen() {
     recurringSchedules,
     recurringOccurrences,
     isDataLoading,
+    calendarFocusDate,
+    clearCalendarFocusDate,
     openAddFlow,
     setActiveTab,
     createRecurringSchedule,
@@ -132,12 +134,34 @@ export function FinancialCalendarScreen() {
     () => parseCalendarDate(today) || { year: 2026, month: 11, day: 1 },
     [today]
   );
+  const initialFocusParts = useMemo(
+    () => (calendarFocusDate ? parseCalendarDate(calendarFocusDate) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
 
-  // Month & selection state
-  const [viewYear, setViewYear] = useState(todayParts.year);
-  const [viewMonth, setViewMonth] = useState(todayParts.month);
+  // Month & selection state (seeded once from calendarFocusDate when deep-linked from Home)
+  const [viewYear, setViewYear] = useState(
+    initialFocusParts?.year ?? todayParts.year
+  );
+  const [viewMonth, setViewMonth] = useState(
+    initialFocusParts?.month ?? todayParts.month
+  );
   const [monthDirection, setMonthDirection] = useState<1 | -1>(1);
-  const [selectedDate, setSelectedDate] = useState(today);
+  const [selectedDate, setSelectedDate] = useState(
+    initialFocusParts && calendarFocusDate ? calendarFocusDate : today
+  );
+
+  useEffect(() => {
+    if (!calendarFocusDate) return;
+    const parsed = parseCalendarDate(calendarFocusDate);
+    if (parsed) {
+      setViewYear(parsed.year);
+      setViewMonth(parsed.month);
+      setSelectedDate(calendarFocusDate);
+    }
+    clearCalendarFocusDate();
+  }, [calendarFocusDate, clearCalendarFocusDate]);
   const [isAgendaExpanded, setIsAgendaExpanded] = useState(false);
   const [filterMode, setFilterMode] = useState<CalendarFilterMode>('all');
   const [swipeDragOffsetX, setSwipeDragOffsetX] = useState(0);

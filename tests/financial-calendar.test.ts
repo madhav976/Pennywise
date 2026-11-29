@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildFinancialCalendarMonthData,
   buildMonthCalendarGrid,
+  buildUpcomingWindow,
   buildWeekStripForDate,
   evaluateHorizontalSwipe,
   filterCalendarItems,
@@ -317,5 +318,88 @@ describe('Financial Calendar Grid & Aggregation Engine', () => {
         isMultiTouch: true,
       })
     ).toBe(0);
+  });
+
+  it('builds a rolling 7-day upcoming window across month/year boundaries with dots, due totals, and ordered items', () => {
+    const schedules: RecurringExpenseSchedule[] = [
+      {
+        id: 'sched-spotify',
+        userId: 'user-1',
+        accountId: 'acc-1',
+        name: 'Spotify',
+        amount: 199,
+        category: 'Entertainment',
+        frequency: 'monthly',
+        kind: 'subscription',
+        startDate: '2026-12-29',
+        nextDueDate: '2026-12-29',
+        status: 'active',
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-11-01T00:00:00.000Z',
+      },
+      {
+        id: 'sched-rent',
+        userId: 'user-1',
+        accountId: 'acc-1',
+        name: 'Rent',
+        amount: 15000,
+        category: 'Bills & Utilities',
+        frequency: 'monthly',
+        kind: 'bill',
+        startDate: '2027-01-01',
+        nextDueDate: '2027-01-01',
+        status: 'active',
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-11-01T00:00:00.000Z',
+      },
+      {
+        id: 'sched-outside',
+        userId: 'user-1',
+        accountId: 'acc-1',
+        name: 'Outside Window Bill',
+        amount: 999,
+        category: 'Bills & Utilities',
+        frequency: 'monthly',
+        kind: 'bill',
+        startDate: '2027-01-10',
+        nextDueDate: '2027-01-10',
+        status: 'active',
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-11-01T00:00:00.000Z',
+      },
+    ];
+
+    const windowData = buildUpcomingWindow({
+      today: '2026-12-29',
+      windowDays: 7,
+      accounts: TEST_ACCOUNTS,
+      transactions: [],
+      recurringSchedules: schedules,
+      recurringOccurrences: [],
+      goals: [],
+      recurringGoalRules: [],
+    });
+
+    expect(windowData.days).toHaveLength(7);
+    expect(windowData.windowStart).toBe('2026-12-29');
+    expect(windowData.windowEnd).toBe('2027-01-04');
+    expect(windowData.days[0]).toMatchObject({
+      date: '2026-12-29',
+      dayNumber: 29,
+      isToday: true,
+      dots: ['due_or_expense'],
+    });
+    expect(windowData.days[3]).toMatchObject({
+      date: '2027-01-01',
+      dayNumber: 1,
+      isToday: false,
+      dots: ['scheduled'],
+    });
+    expect(windowData.dueTotal).toBe(15199);
+    expect(windowData.itemCount).toBe(2);
+    expect(windowData.upcomingItems.map((i) => i.title)).toEqual([
+      'Spotify',
+      'Rent',
+    ]);
   });
 });

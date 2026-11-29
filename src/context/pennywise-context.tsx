@@ -153,6 +153,9 @@ interface PennywiseContextValue {
   showToast: (type: ToastMessage['type'], title: string, description?: string) => void;
 
   // Navigation & Action Sheet triggers
+  calendarFocusDate: string | null;
+  openCalendarOnDate: (isoDate?: string) => void;
+  clearCalendarFocusDate: () => void;
   isSettingsOpen: boolean;
   openSettingsSheet: () => void;
   closeSettingsSheet: () => void;
@@ -441,6 +444,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   const isSigningOutRef = useRef(false);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [calendarFocusDate, setCalendarFocusDate] = useState<string | null>(null);
   const [geminiByokStatus, setGeminiByokStatus] =
     useState<AiByokStatus>('not_configured');
   const [aiConversations, setAiConversations] = useState<AiConversation[]>([]);
@@ -483,6 +487,18 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       }
       return nextTab;
     });
+  }, []);
+
+  const openCalendarOnDate = useCallback(
+    (isoDate?: string) => {
+      setCalendarFocusDate(isoDate ?? null);
+      setActiveTab('calendar');
+    },
+    [setActiveTab]
+  );
+
+  const clearCalendarFocusDate = useCallback(() => {
+    setCalendarFocusDate(null);
   }, []);
 
   useEffect(() => {
@@ -3150,6 +3166,9 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       toasts,
       dismissToast,
       showToast,
+      calendarFocusDate,
+      openCalendarOnDate,
+      clearCalendarFocusDate,
       isSettingsOpen,
       openSettingsSheet,
       closeSettingsSheet,
@@ -3222,6 +3241,9 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       toasts,
       dismissToast,
       showToast,
+      calendarFocusDate,
+      openCalendarOnDate,
+      clearCalendarFocusDate,
       isSettingsOpen,
       openSettingsSheet,
       closeSettingsSheet,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addMonthsClamped,
+  buildRecurringHomeSummary,
   calculateRecurringCommitmentSummary,
   computeNextDueDate,
   deriveOccurrencesInRange,
@@ -343,5 +344,63 @@ describe('Recurring Schedule Recurrence Engine', () => {
     });
     expect(badRange.valid).toBe(false);
     expect(badRange.error).toContain('End date');
+  });
+
+  it('builds a compact home recurring summary with active count, monthly total, due-now count, and nearest active bill', () => {
+    // Empty schedules -> zeroed summary
+    expect(buildRecurringHomeSummary([], [], '2027-02-10')).toEqual({
+      activeCount: 0,
+      dueNowCount: 0,
+      monthlyTotal: 0,
+      nextBill: null,
+    });
+
+    const schedules: RecurringExpenseSchedule[] = [
+      makeSchedule({
+        id: 's-later',
+        name: 'Internet',
+        amount: 999,
+        frequency: 'monthly',
+        startDate: '2027-02-20',
+        nextDueDate: '2027-02-20',
+        status: 'active',
+      }),
+      makeSchedule({
+        id: 's-soon',
+        name: 'Netflix',
+        amount: 649,
+        frequency: 'monthly',
+        startDate: '2027-02-14',
+        nextDueDate: '2027-02-14',
+        status: 'active',
+      }),
+      makeSchedule({
+        id: 's-paused-earlier',
+        name: 'Paused Gym',
+        amount: 1500,
+        frequency: 'monthly',
+        startDate: '2027-02-11',
+        nextDueDate: '2027-02-11',
+        status: 'paused',
+      }),
+    ];
+
+    // No due bills yet -> picks nearest active scheduled bill (Netflix on Feb 14, ignoring paused Feb 11)
+    const normal = buildRecurringHomeSummary(schedules, [], '2027-02-10');
+    expect(normal.activeCount).toBe(2);
+    expect(normal.dueNowCount).toBe(0);
+    expect(normal.monthlyTotal).toBe(1648);
+    expect(normal.nextBill).toMatchObject({
+      scheduleId: 's-soon',
+      name: 'Netflix',
+      nextDueDate: '2027-02-14',
+      displayStatus: 'scheduled',
+      daysUntilDue: 4,
+    });
+
+    // When today reaches Feb 15 -> Netflix becomes overdue and dueNowCount rises to 1
+    const alert = buildRecurringHomeSummary(schedules, [], '2027-02-15');
+    expect(alert.dueNowCount).toBe(1);
+    expect(alert.nextBill?.displayStatus).toBe('overdue');
   });
 });
