@@ -610,3 +610,55 @@ export function filterCalendarItems(
       return [...items];
   }
 }
+
+export interface HorizontalSwipeInput {
+  deltaX: number;
+  deltaY: number;
+  durationMs: number;
+  isMultiTouch?: boolean;
+}
+
+export type HorizontalSwipeDecision = -1 | 0 | 1;
+
+export const SWIPE_DISTANCE_THRESHOLD_PX = 52;
+export const SWIPE_FLICK_MIN_DISTANCE_PX = 32;
+export const SWIPE_FLICK_MIN_VELOCITY_PX_PER_MS = 0.35;
+export const SWIPE_HORIZONTAL_DOMINANCE_RATIO = 1.25;
+
+/**
+ * Evaluates whether a completed touch/pointer gesture is a deliberate
+ * horizontal swipe for calendar month navigation.
+ *
+ * Returns:
+ * - `1`  -> swiped left (negative deltaX) -> advance to next month
+ * - `-1` -> swiped right (positive deltaX) -> return to previous month
+ * - `0`  -> ignore (vertical scroll, tap, multi-touch, or insufficient movement)
+ */
+export function evaluateHorizontalSwipe(
+  input: HorizontalSwipeInput
+): HorizontalSwipeDecision {
+  if (input.isMultiTouch) {
+    return 0;
+  }
+
+  const absX = Math.abs(input.deltaX);
+  const absY = Math.abs(input.deltaY);
+
+  if (absX <= absY * SWIPE_HORIZONTAL_DOMINANCE_RATIO) {
+    return 0;
+  }
+
+  const durationMs = Math.max(1, input.durationMs);
+  const velocity = absX / durationMs;
+
+  const meetsDistance = absX >= SWIPE_DISTANCE_THRESHOLD_PX;
+  const meetsFlick =
+    absX >= SWIPE_FLICK_MIN_DISTANCE_PX &&
+    velocity >= SWIPE_FLICK_MIN_VELOCITY_PX_PER_MS;
+
+  if (!meetsDistance && !meetsFlick) {
+    return 0;
+  }
+
+  return input.deltaX < 0 ? 1 : -1;
+}

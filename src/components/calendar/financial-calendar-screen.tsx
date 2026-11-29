@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimatePresence,
   LazyMotion,
@@ -32,10 +32,12 @@ import {
   buildWeekStripForDate,
   CalendarEventDotKind,
   CalendarFilterMode,
+  evaluateHorizontalSwipe,
   filterCalendarItems,
   FinancialCalendarItem,
   formatAgendaDayHeading,
   shiftCalendarMonth,
+  SWIPE_HORIZONTAL_DOMINANCE_RATIO,
   WEEKDAY_SHORT_LABELS,
 } from '@/lib/financial-calendar';
 import {
@@ -138,6 +140,19 @@ export function FinancialCalendarScreen() {
   const [selectedDate, setSelectedDate] = useState(today);
   const [isAgendaExpanded, setIsAgendaExpanded] = useState(false);
   const [filterMode, setFilterMode] = useState<CalendarFilterMode>('all');
+  const [swipeDragOffsetX, setSwipeDragOffsetX] = useState(0);
+
+  // Horizontal swipe gesture tracking refs (pointer + multi-touch safe)
+  const activePointerIdsRef = useRef<Set<number>>(new Set());
+  const swipeGestureRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startTime: number;
+    isMultiTouch: boolean;
+    lockedAxis: 'horizontal' | 'vertical' | null;
+  } | null>(null);
+  const suppressCalendarClickUntilRef = useRef<number>(0);
 
   // Actionable recurring item modal state
   const [selectedRecurringItem, setSelectedRecurringItem] =
@@ -231,6 +246,9 @@ export function FinancialCalendarScreen() {
   };
 
   const handleSelectCellDate = (date: string) => {
+    if (Date.now() < suppressCalendarClickUntilRef.current) {
+      return;
+    }
     const parts = parseCalendarDate(date);
     if (parts && (parts.year !== viewYear || parts.month !== viewMonth)) {
       const targetKey = parts.year * 12 + parts.month;
@@ -240,6 +258,115 @@ export function FinancialCalendarScreen() {
       setViewMonth(parts.month);
     }
     setSelectedDate(date);
+  };
+
+  const resetSwipeGesture = () => {
+    swipeGestureRef.current = null;
+    setSwipeDragOffsetX(0);
+  };
+
+  const handleCalendarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Only react to primary mouse button or touch/pen contacts
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    activePointerIdsRef.current.add(e.pointerId);
+    if (activePointerIdsRef.current.size > 1) {
+      if (swipeGestureRef.current) {
+        swipeGestureRef.current.isMultiTouch = true;
+      }
+      setSwipeDragOffsetX(0);
+      return;
+    }
+
+    swipeGestureRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTime: Date.now(),
+      isMultiTouch: false,
+      lockedAxis: null,
+    };
+  };
+
+  const handleCalendarPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const gesture = swipeGestureRef.current;
+    if (!gesture || gesture.pointerId !== e.pointerId) return;
+
+    if (gesture.isMultiTouch || activePointerIdsRef.current.size > 1) {
+      gesture.isMultiTouch = true;
+      setSwipeDragOffsetX(0);
+      return;
+    }
+
+    const deltaX = e.clientX - gesture.startX;
+    const deltaY = e.clientY - gesture.startY;
+    const absX = Math.abs(deltaX);
+    const absY = Math.abs(deltaY);
+
+    if (!gesture.lockedAxis && (absX >= 10 || absY >= 10)) {
+      if (absX > absY * SWIPE_HORIZONTAL_DOMINANCE_RATIO) {
+        gesture.lockedAxis = 'horizontal';
+      } else {
+        gesture.lockedAxis = 'vertical';
+      }
+    }
+
+    if (gesture.lockedAxis === 'vertical') {
+      if (swipeDragOffsetX !== 0) setSwipeDragOffsetX(0);
+      return;
+    }
+
+    if (gesture.lockedAxis === 'horizontal' && !prefersReducedMotion) {
+      // Subtle damped horizontal drag feedback (max ±36px) so swipe feels physical without jank
+      const damped = Math.max(-36, Math.min(36, deltaX * 0.35));
+      setSwipeDragOffsetX(damped);
+    }
+  };
+
+  const handleCalendarPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    activePointerIdsRef.current.delete(e.pointerId);
+    const gesture = swipeGestureRef.current;
+    if (!gesture || gesture.pointerId !== e.pointerId) {
+      return;
+    }
+
+    const deltaX = e.clientX - gesture.startX;
+    const deltaY = e.clientY - gesture.startY;
+    const durationMs = Date.now() - gesture.startTime;
+
+    const decision = evaluateHorizontalSwipe({
+      deltaX,
+      deltaY,
+      durationMs,
+      isMultiTouch: gesture.isMultiTouch,
+    });
+
+    resetSwipeGesture();
+
+    if (decision !== 0) {
+      suppressCalendarClickUntilRef.current = Date.now() + 260;
+      handleShiftMonth(decision);
+    }
+  };
+
+  const handleCalendarPointerCancel = (
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    activePointerIdsRef.current.delete(e.pointerId);
+    if (swipeGestureRef.current?.pointerId === e.pointerId) {
+      resetSwipeGesture();
+    }
+  };
+
+  const handleCalendarPointerLeave = (
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    if (
+      e.pointerType === 'mouse' &&
+      swipeGestureRef.current?.pointerId === e.pointerId
+    ) {
+      handleCalendarPointerUp(e);
+    }
   };
 
   const openRecurringItemActions = (item: FinancialCalendarItem) => {
@@ -484,21 +611,42 @@ export function FinancialCalendarScreen() {
             </button>
           </div>
 
-          {/* Animated Grid / Week Strip Switch */}
+          {/* Animated Grid / Week Strip Switch with Horizontal Month Swipe Support */}
+          <m.div
+            onPointerDown={handleCalendarPointerDown}
+            onPointerMove={handleCalendarPointerMove}
+            onPointerUp={handleCalendarPointerUp}
+            onPointerCancel={handleCalendarPointerCancel}
+            onPointerLeave={handleCalendarPointerLeave}
+            animate={{ x: prefersReducedMotion ? 0 : swipeDragOffsetX }}
+            transition={
+              swipeDragOffsetX !== 0
+                ? { duration: 0 }
+                : {
+                    duration: prefersReducedMotion ? 0.01 : 0.18,
+                    ease: [0.22, 1, 0.36, 1],
+                  }
+            }
+            className="touch-pan-y select-none"
+          >
           <AnimatePresence mode="wait" initial={false}>
             {isAgendaExpanded ? (
               /* Expanded Agenda Mode: Compact 1-Week Strip (inspired by Reference Frame 2) */
               <m.div
-                key={`week-${weekStrip[0]?.date}`}
+                key={`week-${viewYear}-${viewMonth}-${weekStrip[0]?.date}`}
                 initial={
-                  prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }
+                  prefersReducedMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, x: monthDirection * 22 }
                 }
-                animate={{ opacity: 1, y: 0 }}
+                animate={{ opacity: 1, x: 0 }}
                 exit={
-                  prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }
+                  prefersReducedMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, x: monthDirection * -22 }
                 }
                 transition={{
-                  duration: prefersReducedMotion ? 0.01 : 0.18,
+                  duration: prefersReducedMotion ? 0.01 : 0.2,
                   ease: [0.22, 1, 0.36, 1],
                 }}
                 className="grid grid-cols-7 gap-1"
@@ -565,13 +713,13 @@ export function FinancialCalendarScreen() {
                 initial={
                   prefersReducedMotion
                     ? { opacity: 0 }
-                    : { opacity: 0, x: monthDirection * 14 }
+                    : { opacity: 0, x: monthDirection * 24 }
                 }
                 animate={{ opacity: 1, x: 0 }}
                 exit={
                   prefersReducedMotion
                     ? { opacity: 0 }
-                    : { opacity: 0, x: monthDirection * -14 }
+                    : { opacity: 0, x: monthDirection * -24 }
                 }
                 transition={{
                   duration: monthTransitionDuration,
@@ -680,6 +828,7 @@ export function FinancialCalendarScreen() {
               </m.div>
             )}
           </AnimatePresence>
+          </m.div>
         </section>
 
         {/* Expandable / Collapsible Agenda Sheet Card */}

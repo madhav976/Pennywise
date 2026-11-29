@@ -3,6 +3,7 @@ import {
   buildFinancialCalendarMonthData,
   buildMonthCalendarGrid,
   buildWeekStripForDate,
+  evaluateHorizontalSwipe,
   filterCalendarItems,
   shiftCalendarMonth,
 } from '@/lib/financial-calendar';
@@ -276,5 +277,45 @@ describe('Financial Calendar Grid & Aggregation Engine', () => {
     expect(feb28).toHaveLength(1);
     expect(feb28[0].source).toBe('goal_target');
     expect(feb28[0].amount).toBe(60000);
+  });
+
+  it('evaluates deliberate horizontal month swipes while ignoring vertical scroll, taps, and multi-touch', () => {
+    // Swipe left -> next month (+1)
+    expect(
+      evaluateHorizontalSwipe({ deltaX: -68, deltaY: 12, durationMs: 260 })
+    ).toBe(1);
+
+    // Swipe right -> previous month (-1)
+    expect(
+      evaluateHorizontalSwipe({ deltaX: 64, deltaY: -10, durationMs: 280 })
+    ).toBe(-1);
+
+    // Quick deliberate flick (>= 32px with velocity >= 0.35 px/ms)
+    expect(
+      evaluateHorizontalSwipe({ deltaX: -38, deltaY: 6, durationMs: 80 })
+    ).toBe(1);
+
+    // Vertical scroll or diagonal scroll must NOT trigger month switch
+    expect(
+      evaluateHorizontalSwipe({ deltaX: -55, deltaY: 50, durationMs: 200 })
+    ).toBe(0);
+    expect(
+      evaluateHorizontalSwipe({ deltaX: 12, deltaY: -95, durationMs: 180 })
+    ).toBe(0);
+
+    // Short tap jitter must NOT trigger month switch
+    expect(
+      evaluateHorizontalSwipe({ deltaX: -14, deltaY: 2, durationMs: 90 })
+    ).toBe(0);
+
+    // Multi-touch pinch must NOT trigger month switch
+    expect(
+      evaluateHorizontalSwipe({
+        deltaX: -90,
+        deltaY: 4,
+        durationMs: 160,
+        isMultiTouch: true,
+      })
+    ).toBe(0);
   });
 });
