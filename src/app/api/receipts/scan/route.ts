@@ -220,9 +220,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ data: extraction });
     }
 
-    // IMAGE RECEIPT OCR PATH (Requires valid user BYOK header or server fallback Gemini key)
+    // IMAGE RECEIPT OCR PATH (Strict BYOK: requires user-supplied X-Gemini-Api-Key header; never falls back to server env keys)
     const resolvedKey = resolveRequestGeminiApiKey(request.headers, {
-      allowServerFallback: true,
+      allowServerFallback: false,
     });
 
     if (!resolvedKey.apiKey || !imageBase64) {

@@ -260,7 +260,8 @@ describe('BYOK Gemini Vault, CORS & Hardened API Routes', () => {
     const demoJson = await demoRes.json();
     expect(demoJson.data.totalAmount).toBe(350);
 
-    // 3. Image upload with NO user key and NO server env key -> returns 400 MISSING_KEY (not silent 200!)
+    // 3. Image upload with NO user header -> returns 400 MISSING_KEY even if process.env.GEMINI_API_KEY is present on the server
+    process.env.GEMINI_API_KEY = 'AIzaServerEnvKeyMustNeverBeUsedForUsers';
     const missingKeyRes = await scanReceiptPost(
       new NextRequest('http://localhost/api/receipts/scan', {
         method: 'POST',
