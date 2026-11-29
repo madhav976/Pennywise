@@ -134,9 +134,11 @@ interface PennywiseContextValue {
   setIsAddExpenseSheetOpen: (open: boolean) => void;
   activeAddMode: 'chooser' | 'scan' | 'manual' | null;
   initialTransactionType: TransactionType;
+  initialTransactionDate: string | null;
   openAddFlow: (
     mode?: 'chooser' | 'scan' | 'manual',
-    initialType?: TransactionType
+    initialType?: TransactionType,
+    initialDate?: string
   ) => void;
   closeAddFlow: () => void;
 
@@ -387,6 +389,8 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   );
   const [initialTransactionType, setInitialTransactionType] =
     useState<TransactionType>('expense');
+  const [initialTransactionDate, setInitialTransactionDate] =
+    useState<string | null>(null);
 
   const [transactionFilters, setTransactionFilters] = useState({
     month: 'all',
@@ -483,9 +487,11 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   const openAddFlow = useCallback(
     (
       mode: 'chooser' | 'scan' | 'manual' = 'chooser',
-      initialType: TransactionType = 'expense'
+      initialType: TransactionType = 'expense',
+      initialDate?: string
     ) => {
       setInitialTransactionType(initialType);
+      setInitialTransactionDate(initialDate || null);
       setActiveAddMode(mode);
       setIsAddExpenseSheetOpen(true);
       if (typeof window !== 'undefined') {
@@ -512,6 +518,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
     setIsAddExpenseSheetOpen(false);
     setActiveAddMode(null);
     setInitialTransactionType('expense');
+    setInitialTransactionDate(null);
     if (typeof window !== 'undefined') {
       try {
         window.history.replaceState(
@@ -2801,6 +2808,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       setIsAddExpenseSheetOpen,
       activeAddMode,
       initialTransactionType,
+      initialTransactionDate,
       openAddFlow,
       closeAddFlow,
       transactionFilters,
@@ -2853,6 +2861,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       isAddExpenseSheetOpen,
       activeAddMode,
       initialTransactionType,
+      initialTransactionDate,
       openAddFlow,
       closeAddFlow,
       transactionFilters,

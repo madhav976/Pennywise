@@ -57,6 +57,7 @@ export function AddExpenseSheet() {
     isAddExpenseSheetOpen,
     activeAddMode,
     initialTransactionType,
+    initialTransactionDate,
     openAddFlow,
     closeAddFlow,
     addTransaction,
@@ -293,15 +294,24 @@ export function AddExpenseSheet() {
     processUploadedFile(fileToScan);
   }
 
-  // Sync transaction type & default category when entering manual mode
+  // Sync transaction type, default category & optional pre-filled calendar date when entering manual mode
   useEffect(() => {
     if (isAddExpenseSheetOpen && activeAddMode === 'manual' && !extraction) {
       setTxType(initialTransactionType);
       setCategory(
         initialTransactionType === 'income' ? 'Salary' : 'Food & Dining'
       );
+      if (initialTransactionDate) {
+        setTxDate(initialTransactionDate);
+      }
     }
-  }, [isAddExpenseSheetOpen, activeAddMode, initialTransactionType, extraction]);
+  }, [
+    isAddExpenseSheetOpen,
+    activeAddMode,
+    initialTransactionType,
+    initialTransactionDate,
+    extraction,
+  ]);
 
   // Register expanded receipt lightbox overlay in the LIFO modal stack so Android hardware back closes the lightbox first
   useEffect(() => {
