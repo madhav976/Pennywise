@@ -153,7 +153,8 @@ export function ProfileSettingsSheet() {
       setSavedKeySnapshot(trimmedInput);
       setKeyFeedback({
         type: 'success',
-        message: 'Connection verified! Receipt OCR will use your Gemini API key.',
+        message:
+          'Connection verified! AI Chat and Receipt OCR will use your Gemini API key.',
       });
     } finally {
       setIsTestingKey(false);

@@ -28,7 +28,10 @@ import {
 } from 'lucide-react';
 import { usePennywise } from '@/context/pennywise-context';
 import { apiFetch } from '@/lib/api-client';
-import { BYOK_GEMINI_HEADER_NAME } from '@/lib/ai-byok';
+import {
+  BYOK_GEMINI_HEADER_NAME,
+  evaluateGeminiKeyAvailability,
+} from '@/lib/ai-byok';
 import {
   AI_CHAT_STARTER_PROMPTS,
   type AiChatMessage,
@@ -40,6 +43,7 @@ import {
   registerModalCloseHandler,
 } from '@/lib/capacitor-runtime';
 import { useMobileKeyboardViewport } from '@/lib/mobile-keyboard';
+import { MissingGeminiKeyModal } from '@/components/ai/missing-gemini-key-modal';
 import { PwSpinner } from '@/components/ui/pw-icon';
 
 function makeMessageId(prefix: string): string {
@@ -227,13 +231,16 @@ export function AiChatScreen() {
   } = usePennywise();
 
   const prefersReducedMotion = useReducedMotion();
-  const { isKeyboardOpen, visualBottomPx } = useMobileKeyboardViewport();
+  const { isKeyboardOpen, visualViewportTop, visualBottomPx } =
+    useMobileKeyboardViewport();
   const [inputValue, setInputValue] = useState('');
   const [generatingConvId, setGeneratingConvId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [lastFailedByConv, setLastFailedByConv] = useState<
     Record<string, string>
   >({});
+  const [isHeaderScrolled, setIsHeaderScrolled] = useState(false);
+  const [isMissingKeyModalOpen, setIsMissingKeyModalOpen] = useState(false);
 
   // Conversation History Sidebar / Drawer states
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -247,6 +254,19 @@ export function AiChatScreen() {
 
   useEffect(() => {
     setPortalTarget(document.body);
+  }, []);
+
+  // Track window scroll to elevate the pinned top header subtly when scrolled
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleScroll = () => {
+      setIsHeaderScrolled(window.scrollY > 6);
+    };
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+    };
   }, []);
 
   const sidebarModalId = `ai-chat-sidebar-${useId()}`;
@@ -323,6 +343,18 @@ export function AiChatScreen() {
       if (!clean || generatingConvId !== null) return;
 
       const activeUserId = user?.id || null;
+
+      // Guard before mutating chat state or hitting the network: show Missing Key popup if no Gemini key is configured
+      const userGeminiKey = await loadActiveByokKey('gemini');
+      const keyGuard = evaluateGeminiKeyAvailability({
+        feature: 'chat',
+        apiKey: userGeminiKey,
+      });
+      if (!keyGuard.canProceed || !userGeminiKey) {
+        setIsMissingKeyModalOpen(true);
+        return;
+      }
+
       const targetConvId = explicitConvId || ensureActiveAiConversationId();
 
       setLastFailedByConv((prev) => {
@@ -352,13 +384,10 @@ export function AiChatScreen() {
       setGeneratingConvId(targetConvId);
 
       try {
-        const userGeminiKey = await loadActiveByokKey('gemini');
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
+          [BYOK_GEMINI_HEADER_NAME]: userGeminiKey,
         };
-        if (userGeminiKey) {
-          headers[BYOK_GEMINI_HEADER_NAME] = userGeminiKey;
-        }
 
         const res = await apiFetch('/api/ai/chat', {
           method: 'POST',
@@ -831,66 +860,94 @@ export function AiChatScreen() {
           portalTarget
         )}
 
-      {/* Main Chat Container with generous bottom clearance so long messages & prompts NEVER clip behind the composer */}
-      <div className="flex flex-col pb-24">
-        {/* Top Header: History Sidebar Button + Title + Key Status + New Chat Button */}
-        <header className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[#E7EBE5]">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => setIsSidebarOpen(true)}
-              aria-label="Open conversation history"
-              title="Conversations"
-              className="relative w-9 h-9 rounded-2xl bg-white border border-[#E7EBE5] hover:bg-[#EBF0E9] text-[#191B19] flex items-center justify-center shadow-xs active:scale-95 transition-all shrink-0"
-            >
-              <PanelLeft className="w-4 h-4" />
-              {aiConversations.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#191B19] text-[#DFFF52] text-[9px] font-bold flex items-center justify-center">
-                  {aiConversations.length > 99 ? '99+' : aiConversations.length}
-                </span>
-              )}
-            </button>
+      {/* Missing Gemini API Key Warning Popup */}
+      <MissingGeminiKeyModal
+        isOpen={isMissingKeyModalOpen}
+        feature="chat"
+        onClose={() => setIsMissingKeyModalOpen(false)}
+        onOpenSettings={openSettingsSheet}
+      />
 
-            <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-bold text-[#191B19] tracking-tight leading-tight truncate">
-                Pennywise AI
-              </h1>
-              <p className="text-[11px] text-[#777F77] truncate">
-                {activeAiConversation
-                  ? activeAiConversation.title
-                  : 'New conversation'}
-              </p>
+      {/* Sticky Top Header (portaled to document.body outside .animate-pageEnter & overflow-x-hidden so it stays pinned during scroll) */}
+      {portalTarget &&
+        createPortal(
+          <header
+            style={
+              isKeyboardOpen && visualViewportTop > 0
+                ? { top: `${visualViewportTop}px` }
+                : undefined
+            }
+            className={`fixed top-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-30 px-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-3 bg-[#F5F7F3]/95 backdrop-blur-md border-b border-[#E7EBE5] transition-shadow ${
+              isHeaderScrolled
+                ? 'shadow-[0_6px_18px_-12px_rgba(25,27,25,0.22)]'
+                : ''
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarOpen(true)}
+                  aria-label="Open conversation history"
+                  title="Conversations"
+                  className="relative w-9 h-9 rounded-2xl bg-white border border-[#E7EBE5] hover:bg-[#EBF0E9] text-[#191B19] flex items-center justify-center shadow-xs active:scale-95 transition-all shrink-0"
+                >
+                  <PanelLeft className="w-4 h-4" />
+                  {aiConversations.length > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#191B19] text-[#DFFF52] text-[9px] font-bold flex items-center justify-center">
+                      {aiConversations.length > 99
+                        ? '99+'
+                        : aiConversations.length}
+                    </span>
+                  )}
+                </button>
+
+                <div className="min-w-0 flex-1">
+                  <h1 className="text-sm sm:text-base font-bold text-[#191B19] tracking-tight leading-tight truncate">
+                    Pennywise AI
+                  </h1>
+                  <p className="text-[11px] text-[#777F77] truncate">
+                    {activeAiConversation
+                      ? activeAiConversation.title
+                      : 'New conversation'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={openSettingsSheet}
+                  aria-label="Configure Gemini API key in Settings"
+                  className={`h-8 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-xs active:scale-95 transition-all ${keyStatusChip.pillClass}`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${keyStatusChip.dotClass}`}
+                  />
+                  <span>{keyStatusChip.label}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleStartNewChat}
+                  disabled={
+                    generatingConvId !== null ||
+                    (!activeAiConversationId && aiChatMessages.length === 0)
+                  }
+                  aria-label="Start a new conversation"
+                  className="h-8 px-3 rounded-full bg-[#191B19] hover:bg-[#252825] text-[#DFFF52] text-[11px] font-semibold inline-flex items-center gap-1 shadow-xs active:scale-95 transition-all disabled:opacity-45"
+                >
+                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span>New</span>
+                </button>
+              </div>
             </div>
-          </div>
+          </header>,
+          portalTarget
+        )}
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={openSettingsSheet}
-              aria-label="Configure Gemini API key in Settings"
-              className={`h-8 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-xs active:scale-95 transition-all ${keyStatusChip.pillClass}`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${keyStatusChip.dotClass}`}
-              />
-              <span>{keyStatusChip.label}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleStartNewChat}
-              disabled={
-                generatingConvId !== null ||
-                (!activeAiConversationId && aiChatMessages.length === 0)
-              }
-              aria-label="Start a new conversation"
-              className="h-8 px-3 rounded-full bg-[#191B19] hover:bg-[#252825] text-[#DFFF52] text-[11px] font-semibold inline-flex items-center gap-1 shadow-xs active:scale-95 transition-all disabled:opacity-45"
-            >
-              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>New</span>
-            </button>
-          </div>
-        </header>
+      {/* Main Chat Container with top clearance for pinned header & generous bottom clearance for composer */}
+      <div className="flex flex-col pt-[3.85rem] pb-24">
 
         {/* Missing Gemini Key Setup Prompt */}
         {geminiByokStatus === 'not_configured' && (

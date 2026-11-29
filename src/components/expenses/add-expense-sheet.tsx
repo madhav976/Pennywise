@@ -27,8 +27,12 @@ import {
 } from '@/lib/camera-utils';
 import { formatCurrency, roundMoney } from '@/lib/money';
 import { apiFetch } from '@/lib/api-client';
-import { BYOK_GEMINI_HEADER_NAME } from '@/lib/ai-byok';
+import {
+  BYOK_GEMINI_HEADER_NAME,
+  evaluateGeminiKeyAvailability,
+} from '@/lib/ai-byok';
 import { registerModalCloseHandler } from '@/lib/capacitor-runtime';
+import { MissingGeminiKeyModal } from '@/components/ai/missing-gemini-key-modal';
 import { MobileBottomSheet, PwIcon, PwSpinner } from '@/components/ui/pw-icon';
 import {
   AlertCircle,
@@ -79,6 +83,7 @@ export function AddExpenseSheet() {
   const [capturedFile, setCapturedFile] = useState<File | null>(null);
   const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string | null>(null);
   const [extraction, setExtraction] = useState<ScannedReceiptExtraction | null>(null);
+  const [isMissingKeyModalOpen, setIsMissingKeyModalOpen] = useState(false);
 
   // Live Device Camera states (MediaDevices.getUserMedia)
   const [isCameraViewOpen, setIsCameraViewOpen] = useState(true);
@@ -332,6 +337,7 @@ export function AddExpenseSheet() {
     setIsScanning(false);
     setScanStageText('');
     setScanError(null);
+    setIsMissingKeyModalOpen(false);
     setPreviewImageUrl(null);
     setCapturedFile(null);
     setCapturedPreviewUrl(null);
@@ -397,6 +403,17 @@ export function AddExpenseSheet() {
       return;
     }
 
+    // Check Gemini BYOK key before uploading the receipt image; sample {ocrText} demo presets remain unlocked
+    const userGeminiKey = await loadActiveByokKey('gemini');
+    const keyGuard = evaluateGeminiKeyAvailability({
+      feature: 'receipt_ocr',
+      apiKey: userGeminiKey,
+    });
+    if (!keyGuard.canProceed || !userGeminiKey) {
+      setIsMissingKeyModalOpen(true);
+      return;
+    }
+
     const objectUrl = URL.createObjectURL(file);
     setPreviewImageUrl(objectUrl);
     setIsScanning(true);
@@ -406,10 +423,9 @@ export function AddExpenseSheet() {
       const formData = new FormData();
       formData.append('receipt', file);
 
-      const userGeminiKey = await loadActiveByokKey('gemini');
-      const requestHeaders: Record<string, string> | undefined = userGeminiKey
-        ? { [BYOK_GEMINI_HEADER_NAME]: userGeminiKey }
-        : undefined;
+      const requestHeaders: Record<string, string> = {
+        [BYOK_GEMINI_HEADER_NAME]: userGeminiKey,
+      };
 
       const res = await apiFetch('/api/receipts/scan', {
         method: 'POST',
@@ -421,6 +437,9 @@ export function AddExpenseSheet() {
       if (!res.ok || json.error) {
         if (typeof json?.code === 'string') {
           setScanErrorCode(json.code);
+          if (json.code === 'MISSING_KEY') {
+            setIsMissingKeyModalOpen(true);
+          }
         }
         throw new Error(json.error || 'Failed to process receipt.');
       }
@@ -643,13 +662,23 @@ export function AddExpenseSheet() {
     txType === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES;
 
   return (
-    <MobileBottomSheet
-      isOpen={isAddExpenseSheetOpen}
-      onClose={handleClose}
-      title={sheetTitle}
-      subtitle={sheetSubtitle}
-      maxHeight={activeAddMode === 'scan' ? 'max-h-[92dvh]' : 'max-h-[88dvh]'}
-    >
+    <>
+      <MissingGeminiKeyModal
+        isOpen={isMissingKeyModalOpen}
+        feature="receipt_ocr"
+        onClose={() => setIsMissingKeyModalOpen(false)}
+        onOpenSettings={() => {
+          handleClose();
+          openSettingsSheet();
+        }}
+      />
+      <MobileBottomSheet
+        isOpen={isAddExpenseSheetOpen}
+        onClose={handleClose}
+        title={sheetTitle}
+        subtitle={sheetSubtitle}
+        maxHeight={activeAddMode === 'scan' ? 'max-h-[92dvh]' : 'max-h-[88dvh]'}
+      >
       {/* STEP 1: ACTION CHOOSER ("What would you like to record?") */}
       {activeAddMode === 'chooser' && (
         <div className="space-y-3 animate-viewEnter">
@@ -1783,7 +1812,8 @@ export function AddExpenseSheet() {
           </button>
         </form>
       )}
-    </MobileBottomSheet>
+      </MobileBottomSheet>
+    </>
   );
 }
 

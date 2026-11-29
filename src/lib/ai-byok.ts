@@ -10,6 +10,17 @@ export type AiProviderId = 'gemini';
 
 export type AiByokStatus = 'not_configured' | 'configured' | 'verified';
 
+export type AiFeatureContext = 'chat' | 'receipt_ocr';
+
+export interface MissingKeyGuardDecision {
+  canProceed: boolean;
+  shouldShowWarningModal: boolean;
+  feature: AiFeatureContext;
+  reason?: 'MISSING_KEY';
+}
+
+export const GEMINI_AI_STUDIO_KEY_URL = 'https://aistudio.google.com/app/apikey';
+
 export const BYOK_GEMINI_HEADER_NAME = 'X-Gemini-Api-Key';
 
 export interface AiByokRecord {
@@ -92,6 +103,41 @@ export function getByokRecordStatus(
     return 'not_configured';
   }
   return record.verified ? 'verified' : 'configured';
+}
+
+/**
+ * Evaluates whether an AI feature (`chat` or `receipt_ocr`) has a usable Gemini API key
+ * or should present the Missing Gemini API Key warning modal before calling the backend.
+ * Preserves non-image sample/demo `{ocrText}` flows without requiring a key.
+ */
+export function evaluateGeminiKeyAvailability(params: {
+  feature: AiFeatureContext;
+  apiKey: string | null | undefined;
+  isSampleDemoFlow?: boolean;
+}): MissingKeyGuardDecision {
+  if (params.isSampleDemoFlow) {
+    return {
+      canProceed: true,
+      shouldShowWarningModal: false,
+      feature: params.feature,
+    };
+  }
+
+  const cleanKey = sanitizeByokApiKeyInput(params.apiKey || '');
+  if (cleanKey) {
+    return {
+      canProceed: true,
+      shouldShowWarningModal: false,
+      feature: params.feature,
+    };
+  }
+
+  return {
+    canProceed: false,
+    shouldShowWarningModal: true,
+    feature: params.feature,
+    reason: 'MISSING_KEY',
+  };
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

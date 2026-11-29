@@ -13,6 +13,7 @@ import {
   buildWebEncryptedRecordKey,
   buildWebUserKeyMaterialStorageKey,
   createByokVault,
+  evaluateGeminiKeyAvailability,
   getByokRecordStatus,
   type WebStorageLike,
 } from '@/lib/ai-byok';
@@ -453,5 +454,64 @@ describe('BYOK Gemini Vault, CORS & Hardened API Routes', () => {
     );
     expect(quotaRes.status).toBe(429);
     expect(await quotaRes.json()).toMatchObject({ code: 'QUOTA_EXCEEDED' });
+  });
+
+  it('guards AI Chat and Receipt OCR with missing-key modal decisions while keeping sample demo OCR unlocked', () => {
+    // 1. AI Chat without key / whitespace / placeholder triggers warning modal
+    expect(
+      evaluateGeminiKeyAvailability({ feature: 'chat', apiKey: null })
+    ).toEqual({
+      canProceed: false,
+      shouldShowWarningModal: true,
+      feature: 'chat',
+      reason: 'MISSING_KEY',
+    });
+
+    expect(
+      evaluateGeminiKeyAvailability({
+        feature: 'chat',
+        apiKey: 'YOUR_GEMINI_API_KEY',
+      })
+    ).toEqual({
+      canProceed: false,
+      shouldShowWarningModal: true,
+      feature: 'chat',
+      reason: 'MISSING_KEY',
+    });
+
+    // 2. AI Chat with a valid key proceeds without warning modal
+    expect(
+      evaluateGeminiKeyAvailability({
+        feature: 'chat',
+        apiKey: '  AQ.ValidGeminiKey123  ',
+      })
+    ).toEqual({
+      canProceed: true,
+      shouldShowWarningModal: false,
+      feature: 'chat',
+    });
+
+    // 3. Receipt OCR image upload without key triggers warning modal
+    expect(
+      evaluateGeminiKeyAvailability({ feature: 'receipt_ocr', apiKey: '' })
+    ).toEqual({
+      canProceed: false,
+      shouldShowWarningModal: true,
+      feature: 'receipt_ocr',
+      reason: 'MISSING_KEY',
+    });
+
+    // 4. Sample/demo {ocrText} receipt scan remains unlocked even without a Gemini key
+    expect(
+      evaluateGeminiKeyAvailability({
+        feature: 'receipt_ocr',
+        apiKey: null,
+        isSampleDemoFlow: true,
+      })
+    ).toEqual({
+      canProceed: true,
+      shouldShowWarningModal: false,
+      feature: 'receipt_ocr',
+    });
   });
 });
