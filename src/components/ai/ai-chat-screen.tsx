@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AnimatePresence,
   LazyMotion,
@@ -238,6 +239,13 @@ export function AiChatScreen() {
   const [renameDraft, setRenameDraft] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(() =>
+    typeof document !== 'undefined' ? document.body : null
+  );
+
+  useEffect(() => {
+    setPortalTarget(document.body);
+  }, []);
 
   const sidebarModalId = `ai-chat-sidebar-${useId()}`;
   const bottomAnchorRef = useRef<HTMLDivElement>(null);
@@ -539,10 +547,12 @@ export function AiChatScreen() {
 
   return (
     <LazyMotion features={domAnimation}>
-      {/* Toggleable Sliding Conversation History Sidebar / Drawer */}
-      <AnimatePresence>
-        {isSidebarOpen && (
-          <div className="fixed inset-0 z-50 flex justify-center pointer-events-none">
+      {/* Portaled to document.body so .animate-pageEnter transform never breaks viewport position:fixed */}
+      {portalTarget &&
+        createPortal(
+          <AnimatePresence>
+            {isSidebarOpen && (
+              <div className="fixed inset-0 z-50 flex justify-center pointer-events-none">
             <div className="relative w-full max-w-[430px] h-full flex pointer-events-auto overflow-hidden">
               {/* Click-away Backdrop */}
               <m.div
@@ -811,8 +821,10 @@ export function AiChatScreen() {
               </m.aside>
             </div>
           </div>
+            )}
+          </AnimatePresence>,
+          portalTarget
         )}
-      </AnimatePresence>
 
       {/* Main Chat Container with generous bottom clearance so cards/prompts NEVER clip behind the composer */}
       <div className="flex flex-col pb-20">
@@ -1096,41 +1108,45 @@ export function AiChatScreen() {
               </m.div>
             )}
 
-            <div ref={bottomAnchorRef} className="h-2" />
+            <div ref={bottomAnchorRef} className="h-2 scroll-mb-40" />
           </div>
         )}
-
-        {/* Sticky Bottom Composer Bar nestled cleanly above BottomNavigation */}
-        <div className="fixed bottom-[calc(4.65rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 pt-3 pb-1 bg-gradient-to-t from-[#F5F7F3] via-[#F5F7F3]/95 to-transparent z-30 pointer-events-none">
-          <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-[26px] border border-[#DDE3DA] shadow-[0_8px_24px_-10px_rgba(25,27,25,0.18)] p-1.5 pl-3.5 flex items-end gap-2">
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              value={inputValue}
-              maxLength={MAX_USER_MESSAGE_CHARS}
-              onChange={(e) => setInputValue(e.target.value)}
-              onKeyDown={handleComposerKeyDown}
-              disabled={generatingConvId !== null}
-              placeholder="Ask about spending, bills, or savings..."
-              aria-label="Message Pennywise AI"
-              className="flex-1 min-w-0 py-2 bg-transparent text-[13px] text-[#191B19] placeholder:text-[#949D94] focus:outline-none resize-none max-h-[104px] leading-snug disabled:opacity-60"
-            />
-            <button
-              type="button"
-              onClick={() => void sendMessage(inputValue)}
-              disabled={generatingConvId !== null || !inputValue.trim()}
-              aria-label="Send message"
-              className="w-9 h-9 rounded-full bg-[#191B19] hover:bg-[#252825] text-[#DFFF52] flex items-center justify-center shrink-0 active:scale-95 transition-all disabled:opacity-40"
-            >
-              {generatingConvId !== null ? (
-                <PwSpinner className="w-4 h-4 text-[#DFFF52]" />
-              ) : (
-                <ArrowUp className="w-4 h-4 stroke-[2.5]" />
-              )}
-            </button>
-          </div>
-        </div>
       </div>
+
+      {/* Viewport-Pinned Bottom Composer Bar (portaled to document.body outside .animate-pageEnter so it follows scroll) */}
+      {portalTarget &&
+        createPortal(
+          <div className="fixed bottom-[calc(4.85rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 pt-5 pb-2.5 bg-gradient-to-t from-[#F5F7F3] via-[#F5F7F3]/95 to-transparent z-20 pointer-events-none">
+            <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-[26px] border border-[#DDE3DA] shadow-[0_8px_24px_-10px_rgba(25,27,25,0.18)] p-1.5 pl-3.5 flex items-end gap-2">
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={inputValue}
+                maxLength={MAX_USER_MESSAGE_CHARS}
+                onChange={(e) => setInputValue(e.target.value)}
+                onKeyDown={handleComposerKeyDown}
+                disabled={generatingConvId !== null}
+                placeholder="Ask about spending, bills, or savings..."
+                aria-label="Message Pennywise AI"
+                className="flex-1 min-w-0 py-2 bg-transparent text-[13px] text-[#191B19] placeholder:text-[#949D94] focus:outline-none resize-none max-h-[104px] leading-snug disabled:opacity-60"
+              />
+              <button
+                type="button"
+                onClick={() => void sendMessage(inputValue)}
+                disabled={generatingConvId !== null || !inputValue.trim()}
+                aria-label="Send message"
+                className="w-9 h-9 rounded-full bg-[#191B19] hover:bg-[#252825] text-[#DFFF52] flex items-center justify-center shrink-0 active:scale-95 transition-all disabled:opacity-40"
+              >
+                {generatingConvId !== null ? (
+                  <PwSpinner className="w-4 h-4 text-[#DFFF52]" />
+                ) : (
+                  <ArrowUp className="w-4 h-4 stroke-[2.5]" />
+                )}
+              </button>
+            </div>
+          </div>,
+          portalTarget
+        )}
     </LazyMotion>
   );
 }
