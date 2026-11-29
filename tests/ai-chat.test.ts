@@ -27,6 +27,7 @@ import {
   type AiConversation,
   type AiConversationStorageLike,
 } from '@/lib/ai-chat-storage';
+import { computeMobileKeyboardState } from '@/lib/mobile-keyboard';
 import { POST as aiChatPost } from '@/app/api/ai/chat/route';
 
 function createMockSupabaseForUser() {
@@ -509,5 +510,54 @@ describe('Pennywise AI Financial Advisor Chat', () => {
       JSON.stringify([afterFollowUp[0]]) // belongs to user-a
     );
     expect(loadUserAiConversations('user-b', fakeStorage).conversations).toHaveLength(0);
+  });
+
+  it('computes mobile virtual keyboard state accurately across Brave Android, iOS Safari, Android dismiss chevron, and desktop', () => {
+    // 1. Desktop window resize never triggers virtual keyboard docking
+    expect(
+      computeMobileKeyboardState({
+        isMobileViewport: false,
+        isEditableFocused: true,
+        baselineHeight: 900,
+        layoutInnerHeight: 600,
+        visualViewportHeight: 600,
+        visualViewportOffsetTop: 0,
+      }).isKeyboardOpen
+    ).toBe(false);
+
+    // 2. Brave Android with hidden 54px bottom toolbar (layoutInnerHeight=506, visualViewportHeight=560)
+    const braveOpen = computeMobileKeyboardState({
+      isMobileViewport: true,
+      isEditableFocused: true,
+      baselineHeight: 858,
+      layoutInnerHeight: 506,
+      visualViewportHeight: 560,
+      visualViewportOffsetTop: 0,
+    });
+    expect(braveOpen.isKeyboardOpen).toBe(true);
+    expect(braveOpen.visualBottomPx).toBe(560);
+
+    // 3. iOS Safari where layoutInnerHeight stays 844 while visualViewport shrinks to 508
+    const iosOpen = computeMobileKeyboardState({
+      isMobileViewport: true,
+      isEditableFocused: true,
+      baselineHeight: 844,
+      layoutInnerHeight: 844,
+      visualViewportHeight: 508,
+      visualViewportOffsetTop: 24,
+    });
+    expect(iosOpen.isKeyboardOpen).toBe(true);
+    expect(iosOpen.visualBottomPx).toBe(532);
+
+    // 4. Android system chevron dismisses keyboard while textarea remains focused -> resets to closed
+    const androidChevronDismiss = computeMobileKeyboardState({
+      isMobileViewport: true,
+      isEditableFocused: true,
+      baselineHeight: 858,
+      layoutInnerHeight: 858,
+      visualViewportHeight: 858,
+      visualViewportOffsetTop: 0,
+    });
+    expect(androidChevronDismiss.isKeyboardOpen).toBe(false);
   });
 });

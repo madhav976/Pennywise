@@ -24,6 +24,7 @@ import {
   isTopModal,
   registerModalCloseHandler,
 } from '@/lib/capacitor-runtime';
+import { useMobileKeyboardViewport } from '@/lib/mobile-keyboard';
 
 export type BottomNavSlotId = 'home' | 'transactions' | 'add' | 'ai-chat' | 'more';
 
@@ -93,6 +94,7 @@ export function BottomNavigation({
 }: BottomNavigationProps) {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const prefersReducedMotion = useReducedMotion();
+  const { isKeyboardOpen } = useMobileKeyboardViewport();
   const navContainerRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const modalStackId = `more-nav-menu-${menuId}`;
@@ -101,10 +103,10 @@ export function BottomNavigation({
     setIsMoreOpen(false);
   }, []);
 
-  // Automatically close the More menu if navigation changes externally or Add sheet opens
+  // Automatically close the More menu if navigation changes externally, Add sheet opens, or mobile keyboard opens
   useEffect(() => {
     setIsMoreOpen(false);
-  }, [activeTab, isAddSheetOpen]);
+  }, [activeTab, isAddSheetOpen, isKeyboardOpen]);
 
   // Register open More menu in the Capacitor Android hardware back-button LIFO stack & Escape handler
   useEffect(() => {
@@ -183,12 +185,20 @@ export function BottomNavigation({
         )}
       </AnimatePresence>
 
-      {/* Fixed Bottom Navigation Bar */}
+      {/* Fixed Bottom Navigation Bar (hides cleanly when mobile virtual keyboard opens) */}
       <nav
         aria-label="Primary Bottom Navigation"
-        className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pt-2 bg-gradient-to-t from-[#F5F7F3] via-[#F5F7F3]/95 to-transparent pointer-events-none"
+        aria-hidden={isKeyboardOpen || undefined}
+        className={`fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pt-2 bg-gradient-to-t from-[#F5F7F3] via-[#F5F7F3]/95 to-transparent pointer-events-none transition-all duration-150 ease-out ${
+          isKeyboardOpen ? 'translate-y-[120%] opacity-0' : 'translate-y-0 opacity-100'
+        }`}
       >
-        <div ref={navContainerRef} className="relative pointer-events-auto">
+        <div
+          ref={navContainerRef}
+          className={`relative ${
+            isKeyboardOpen ? 'pointer-events-none' : 'pointer-events-auto'
+          }`}
+        >
           {/* Expandable Floating More Menu anchored above the right-most More button */}
           <AnimatePresence>
             {isMoreOpen && (

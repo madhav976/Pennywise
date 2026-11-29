@@ -39,6 +39,7 @@ import {
   isTopModal,
   registerModalCloseHandler,
 } from '@/lib/capacitor-runtime';
+import { useMobileKeyboardViewport } from '@/lib/mobile-keyboard';
 import { PwSpinner } from '@/components/ui/pw-icon';
 
 function makeMessageId(prefix: string): string {
@@ -226,6 +227,7 @@ export function AiChatScreen() {
   } = usePennywise();
 
   const prefersReducedMotion = useReducedMotion();
+  const { isKeyboardOpen, visualBottomPx } = useMobileKeyboardViewport();
   const [inputValue, setInputValue] = useState('');
   const [generatingConvId, setGeneratingConvId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
@@ -286,14 +288,14 @@ export function AiChatScreen() {
     };
   }, [isSidebarOpen, sidebarModalId]);
 
-  // Auto-scroll smoothly when messages update or thinking indicator appears
+  // Auto-scroll smoothly when messages update, thinking indicator appears, or mobile keyboard opens
   useEffect(() => {
     if (aiChatMessages.length === 0 && !isGenerating) return;
     bottomAnchorRef.current?.scrollIntoView({
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      behavior: prefersReducedMotion || isKeyboardOpen ? 'auto' : 'smooth',
       block: 'end',
     });
-  }, [aiChatMessages.length, isGenerating, prefersReducedMotion]);
+  }, [aiChatMessages.length, isGenerating, isKeyboardOpen, prefersReducedMotion]);
 
   // Auto-grow composer textarea cleanly up to 4 lines (~104px)
   useEffect(() => {
@@ -1108,16 +1110,28 @@ export function AiChatScreen() {
               </m.div>
             )}
 
-            <div ref={bottomAnchorRef} className="h-2 scroll-mb-40" />
+            <div
+              ref={bottomAnchorRef}
+              className={`h-2 ${isKeyboardOpen ? 'scroll-mb-24' : 'scroll-mb-40'}`}
+            />
           </div>
         )}
       </div>
 
-      {/* Viewport-Pinned Bottom Composer Bar (portaled to document.body outside .animate-pageEnter so it follows scroll) */}
+      {/* Viewport-Pinned Bottom Composer Bar:
+          - Keyboard closed: sits cleanly right above BottomNavigation and follows page scroll.
+          - Keyboard open: BottomNavigation hides and composer docks flush right above the virtual keyboard. */}
       {portalTarget &&
         createPortal(
-          <div className="fixed bottom-[calc(4.85rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 pt-5 pb-2.5 bg-gradient-to-t from-[#F5F7F3] via-[#F5F7F3]/95 to-transparent z-20 pointer-events-none">
-            <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-[26px] border border-[#DDE3DA] shadow-[0_8px_24px_-10px_rgba(25,27,25,0.18)] p-1.5 pl-3.5 flex items-end gap-2">
+          <div
+            style={isKeyboardOpen ? { top: `${visualBottomPx}px` } : undefined}
+            className={
+              isKeyboardOpen
+                ? 'fixed left-1/2 -translate-x-1/2 -translate-y-full w-full max-w-[430px] px-3 pt-4 pb-2 bg-gradient-to-t from-[#F5F7F3] via-[#F5F7F3]/98 to-transparent z-40 pointer-events-none'
+                : 'fixed bottom-[calc(4.85rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 pt-5 pb-2.5 bg-gradient-to-t from-[#F5F7F3] via-[#F5F7F3]/95 to-transparent z-20 pointer-events-none'
+            }
+          >
+            <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-[26px] border border-[#DDE3DA] focus-within:border-[#191B19]/35 shadow-[0_8px_24px_-10px_rgba(25,27,25,0.18)] p-1.5 pl-3.5 flex items-end gap-2 transition-colors">
               <textarea
                 ref={textareaRef}
                 rows={1}

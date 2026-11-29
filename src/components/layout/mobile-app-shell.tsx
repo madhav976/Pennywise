@@ -62,7 +62,7 @@ export function MobileAppShell() {
   }
 
   return (
-    <div className="min-h-dvh w-full bg-[#E4EAE0] flex justify-center overflow-x-hidden">
+    <div className="min-h-dvh w-full bg-[#F5F7F3] min-[431px]:bg-[#E4EAE0] flex justify-center overflow-x-hidden">
       {/* Centered Mobile-Only Viewport Frame (360px - 430px target) */}
       <div className="w-full max-w-[430px] min-h-dvh bg-[#F5F7F3] relative flex flex-col shadow-pw-elevated overflow-x-hidden">
         {/* Toast Notification Stack */}
