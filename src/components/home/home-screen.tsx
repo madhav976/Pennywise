@@ -15,7 +15,6 @@ import {
   PreviousMonthComparisonChart,
 } from '@/components/charts/pennywise-charts';
 import { HomeCalendarWidget } from '@/components/home/home-calendar-widget';
-import { HomeRecurringWidget } from '@/components/home/home-recurring-widget';
 import { TransactionDetailSheet } from '@/components/transactions/transaction-detail-sheet';
 import {
   ChartCardSkeleton,
@@ -434,15 +433,7 @@ export function HomeScreen() {
         </div>
       )}
 
-      {/* 3. UPCOMING: FINANCIAL CALENDAR & COMPACT RECURRING WIDGETS (hidden during first-account onboarding) */}
-      {accounts.length > 0 && (
-        <div className="space-y-3">
-          <HomeCalendarWidget />
-          <HomeRecurringWidget />
-        </div>
-      )}
-
-      {/* 4. SPENDING ANALYTICS (With Pill Switcher for Progressive Disclosure) */}
+      {/* 3. SPENDING ANALYTICS (With Pill Switcher for Progressive Disclosure) */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-[#191B19]">
@@ -511,6 +502,9 @@ export function HomeScreen() {
           </div>
         )}
       </section>
+
+      {/* 4. FINANCIAL CALENDAR WIDGET (hidden during first-account onboarding) */}
+      {accounts.length > 0 && <HomeCalendarWidget />}
 
       {/* 5. RECENT TRANSACTIONS */}
       <section className="space-y-2.5">
