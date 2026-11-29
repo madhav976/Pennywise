@@ -27,6 +27,8 @@ import {
   Transaction,
 } from '@/types/pennywise';
 
+export const maxDuration = 60;
+
 const ChatRequestSchema = z.object({
   message: z
     .string()
@@ -304,6 +306,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       reply: aiRes.replyText,
       modelUsed: aiRes.modelUsed,
+      finishReason: aiRes.finishReason ?? null,
+      wasTruncated: Boolean(aiRes.wasTruncated),
       isOffTopicRefusal: false,
     });
   } catch (error: any) {

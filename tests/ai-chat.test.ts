@@ -28,7 +28,18 @@ import {
   type AiConversationStorageLike,
 } from '@/lib/ai-chat-storage';
 import { computeMobileKeyboardState } from '@/lib/mobile-keyboard';
-import { POST as aiChatPost } from '@/app/api/ai/chat/route';
+import {
+  buildGeminiChatRequestBody,
+  callGeminiChatWithFallback,
+  extractGeminiCandidateText,
+  GEMINI_CHAT_MAX_OUTPUT_TOKENS,
+  GEMINI_CHAT_THINKING_BUDGET,
+  GEMINI_CHAT_TIMEOUT_MS,
+} from '@/lib/gemini-server';
+import {
+  maxDuration as aiChatMaxDuration,
+  POST as aiChatPost,
+} from '@/app/api/ai/chat/route';
 
 function createMockSupabaseForUser() {
   const makeQuery = (data: any = []) => {
@@ -559,5 +570,188 @@ describe('Pennywise AI Financial Advisor Chat', () => {
       visualViewportOffsetTop: 0,
     });
     expect(androidChevronDismiss.isKeyboardOpen).toBe(false);
+  });
+
+  it('excludes thought parts, joins multi-part candidate text, configures generous maxOutputTokens/thinkingConfig, and handles MAX_TOKENS', async () => {
+    // 1. Serverless maxDuration & upstream fetch timeout meet long-response budgets
+    expect(aiChatMaxDuration).toBe(60);
+    expect(GEMINI_CHAT_MAX_OUTPUT_TOKENS).toBeGreaterThanOrEqual(4096);
+    expect(GEMINI_CHAT_TIMEOUT_MS).toBeGreaterThanOrEqual(45_000);
+
+    // 2. Multi-part candidate extraction filters out thought:true parts and joins all visible text parts
+    const extracted = extractGeminiCandidateText({
+      candidates: [
+        {
+          finishReason: 'STOP',
+          content: {
+            parts: [
+              { thought: true, text: 'Internal scratchpad calculating totals...' },
+              { text: 'Here is your monthly summary:\n' },
+              { thought: true, text: 'Double checking savings rate...' },
+              { text: '- **Total Spent:** ₹12,400\n- **Savings Rate:** 42%' },
+            ],
+          },
+        },
+      ],
+    });
+    expect(extracted.finishReason).toBe('STOP');
+    expect(extracted.text).not.toContain('Internal scratchpad');
+    expect(extracted.text).not.toContain('Double checking');
+    expect(extracted.text).toBe(
+      'Here is your monthly summary:\n- **Total Spent:** ₹12,400\n- **Savings Rate:** 42%'
+    );
+
+    // 3. Default chat payload includes generous maxOutputTokens + controlled thinkingBudget
+    const payload = buildGeminiChatRequestBody({
+      systemPrompt: 'System prompt',
+      turns: [{ role: 'user', text: 'Analyze my budget' }],
+    });
+    expect(payload.generationConfig).toMatchObject({
+      maxOutputTokens: GEMINI_CHAT_MAX_OUTPUT_TOKENS,
+      thinkingConfig: { thinkingBudget: GEMINI_CHAT_THINKING_BUDGET },
+    });
+
+    // 4. Model rejecting thinkingConfig with HTTP 400 retries cleanly without thinkingConfig
+    const retryFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              status: 'INVALID_ARGUMENT',
+              message: 'Unknown name "thinkingConfig" in generation_config',
+            },
+          }),
+          { status: 400 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: { parts: [{ text: 'Complete budget plan without thinkingConfig.' }] },
+              },
+            ],
+          }),
+          { status: 200 }
+        )
+      );
+
+    const retryRes = await callGeminiChatWithFallback({
+      apiKey: 'AQ.TestKey',
+      systemPrompt: 'Advisor',
+      turns: [{ role: 'user', text: 'Make a budget plan' }],
+      models: ['gemini-3.1-flash-lite'],
+      fetchImpl: retryFetch as unknown as typeof fetch,
+    });
+
+    expect(retryRes.ok).toBe(true);
+    expect(retryRes.replyText).toBe('Complete budget plan without thinkingConfig.');
+    expect(retryRes.wasTruncated).toBe(false);
+    expect(retryFetch).toHaveBeenCalledTimes(2);
+    const firstBody = JSON.parse(String(retryFetch.mock.calls[0][1]?.body));
+    const secondBody = JSON.parse(String(retryFetch.mock.calls[1][1]?.body));
+    expect(firstBody.generationConfig.thinkingConfig).toEqual({
+      thinkingBudget: GEMINI_CHAT_THINKING_BUDGET,
+    });
+    expect(secondBody.generationConfig.thinkingConfig).toBeUndefined();
+
+    // 5. finishReason === MAX_TOKENS triggers automatic seamless continuation
+    const continueFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'MAX_TOKENS',
+                content: {
+                  parts: [
+                    { thought: true, text: 'Planning detailed breakdown...' },
+                    { text: 'Step 1: Allocate ₹15,000 for rent and bills.' },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [{ text: 'Step 2: Save ₹10,000 toward your emergency fund.' }],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        )
+      );
+
+    const contRes = await callGeminiChatWithFallback({
+      apiKey: 'AQ.TestKey',
+      systemPrompt: 'Advisor',
+      turns: [{ role: 'user', text: 'Give me a detailed plan' }],
+      models: ['gemini-2.5-flash'],
+      fetchImpl: continueFetch as unknown as typeof fetch,
+    });
+
+    expect(contRes.ok).toBe(true);
+    expect(contRes.wasTruncated).toBe(false);
+    expect(contRes.finishReason).toBe('STOP');
+    expect(contRes.replyText).toContain('Step 1: Allocate ₹15,000');
+    expect(contRes.replyText).toContain('Step 2: Save ₹10,000');
+    expect(contRes.replyText).not.toContain('Planning detailed breakdown');
+
+    // 6. If continuation STILL hits MAX_TOKENS, preserves combined text and surfaces wasTruncated: true
+    const doubleMaxFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'MAX_TOKENS',
+                content: { parts: [{ text: 'Part 1 of very long answer.' }] },
+              },
+            ],
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'MAX_TOKENS',
+                content: { parts: [{ text: 'Part 2 still hitting limit' }] },
+              },
+            ],
+          }),
+          { status: 200 }
+        )
+      );
+
+    const truncatedRes = await callGeminiChatWithFallback({
+      apiKey: 'AQ.TestKey',
+      systemPrompt: 'Advisor',
+      turns: [{ role: 'user', text: 'Exhaustive breakdown' }],
+      models: ['gemini-2.5-flash'],
+      fetchImpl: doubleMaxFetch as unknown as typeof fetch,
+    });
+
+    expect(truncatedRes.ok).toBe(true);
+    expect(truncatedRes.wasTruncated).toBe(true);
+    expect(truncatedRes.finishReason).toBe('MAX_TOKENS');
+    expect(truncatedRes.replyText).toContain('Part 1 of very long answer.');
+    expect(truncatedRes.replyText).toContain('Part 2 still hitting limit');
   });
 });

@@ -27,6 +27,8 @@ export interface AiChatMessage {
   isError?: boolean;
   errorCode?: string;
   isOffTopicRefusal?: boolean;
+  wasTruncated?: boolean;
+  finishReason?: string | null;
 }
 
 export interface ChatHistoryTurn {
@@ -36,6 +38,7 @@ export interface ChatHistoryTurn {
 
 export const MAX_CHAT_HISTORY_MESSAGES = 12;
 export const MAX_USER_MESSAGE_CHARS = 2000;
+export const MAX_HISTORY_TURN_CHARS = 4000;
 
 export const AI_CHAT_STARTER_PROMPTS = [
   'Where did most of my money go this month?',
@@ -96,7 +99,7 @@ export function trimChatHistoryForModel(
     if (!content) continue;
     sanitized.push({
       role: turn.role,
-      content: content.slice(0, MAX_USER_MESSAGE_CHARS),
+      content: content.slice(0, MAX_HISTORY_TURN_CHARS),
     });
   }
 
@@ -174,7 +177,7 @@ export function buildFinancialContextSummary(
   if (analytics.totalIncome > 0) {
     const savingsRate = Math.round(
       ((analytics.totalIncome - analytics.totalExpenses) / analytics.totalIncome) *
-        1000
+      1000
     ) / 10;
     lines.push(`- Estimated Monthly Savings Rate: ${savingsRate}%`);
   }

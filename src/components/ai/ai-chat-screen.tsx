@@ -409,6 +409,9 @@ export function AiChatScreen() {
             content: String(json.reply),
             createdAt: new Date().toISOString(),
             isOffTopicRefusal: Boolean(json.isOffTopicRefusal),
+            wasTruncated: Boolean(json.wasTruncated),
+            finishReason:
+              typeof json.finishReason === 'string' ? json.finishReason : null,
           },
         ]);
       } catch (err: any) {
@@ -828,8 +831,8 @@ export function AiChatScreen() {
           portalTarget
         )}
 
-      {/* Main Chat Container with generous bottom clearance so cards/prompts NEVER clip behind the composer */}
-      <div className="flex flex-col pb-20">
+      {/* Main Chat Container with generous bottom clearance so long messages & prompts NEVER clip behind the composer */}
+      <div className="flex flex-col pb-24">
         {/* Top Header: History Sidebar Button + Title + Key Status + New Chat Button */}
         <header className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[#E7EBE5]">
           <div className="flex items-center gap-2 min-w-0">
@@ -1067,6 +1070,26 @@ export function AiChatScreen() {
                         </div>
 
                         <ChatMarkdownContent content={msg.content} />
+
+                        {msg.wasTruncated && (
+                          <div className="pt-2 mt-1 border-t border-[#E7EBE5] flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-medium text-[#777F77]">
+                              Response reached the model length limit.
+                            </span>
+                            <button
+                              type="button"
+                              disabled={generatingConvId !== null}
+                              onClick={() =>
+                                void sendMessage(
+                                  'Please continue from where you left off.'
+                                )
+                              }
+                              className="px-2.5 py-1 rounded-full bg-[#191B19] text-[#DFFF52] text-[10px] font-semibold shrink-0 active:scale-95 transition-all disabled:opacity-45"
+                            >
+                              Continue →
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </m.div>

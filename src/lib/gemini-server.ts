@@ -16,6 +16,67 @@ export const GEMINI_CHAT_MODEL_CHAIN = [
   'gemini-3.1-flash-lite',
 ] as const;
 
+export const GEMINI_CHAT_MAX_OUTPUT_TOKENS = 8192;
+export const GEMINI_CHAT_THINKING_BUDGET = 512;
+export const GEMINI_CHAT_TIMEOUT_MS = 45_000;
+
+export interface ExtractedGeminiCandidate {
+  text: string;
+  finishReason: string | null;
+}
+
+/**
+ * Extracts all visible text parts from `candidates[0].content.parts`,
+ * strictly excluding internal reasoning parts (`part.thought === true`),
+ * and preserves `finishReason` for truncation handling.
+ */
+export function extractGeminiCandidateText(json: any): ExtractedGeminiCandidate {
+  const candidate = json?.candidates?.[0];
+  const finishReason =
+    typeof candidate?.finishReason === 'string' ? candidate.finishReason : null;
+  const parts = candidate?.content?.parts;
+
+  if (!Array.isArray(parts)) {
+    return { text: '', finishReason };
+  }
+
+  const text = parts
+    .filter(
+      (part: any) =>
+        part &&
+        part.thought !== true &&
+        typeof part.text === 'string' &&
+        part.text.length > 0
+    )
+    .map((part: any) => part.text)
+    .join('')
+    .trim();
+
+  return { text, finishReason };
+}
+
+function isUnsupportedThinkingConfigError(
+  httpStatus: number,
+  rawBodyText: string
+): boolean {
+  if (httpStatus !== 400) return false;
+  const lower = rawBodyText.toLowerCase();
+  if (
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('api_key_not_found')
+  ) {
+    return false;
+  }
+  return (
+    lower.includes('thinkingconfig') ||
+    lower.includes('thinking_config') ||
+    lower.includes('thinkingbudget') ||
+    lower.includes('thinking_budget') ||
+    (lower.includes('unknown name') && lower.includes('thinking'))
+  );
+}
+
 export type GeminiErrorCode =
   | 'UNAUTHORIZED'
   | 'MISSING_KEY'
@@ -278,8 +339,7 @@ export async function callGeminiVisionWithFallback(params: {
 
       if (res.ok) {
         const json = await res.json();
-        const candidateText =
-          json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const { text: candidateText } = extractGeminiCandidateText(json);
         if (!candidateText) {
           return {
             ok: false,
@@ -340,27 +400,24 @@ export interface GeminiChatCallResult {
   ok: boolean;
   modelUsed?: string;
   replyText?: string;
+  finishReason?: string | null;
+  wasTruncated?: boolean;
   mappedError?: MappedGeminiError;
 }
 
-/**
- * Invokes Gemini `generateContent` for multi-turn personal finance advisor chat
- * using ONLY the `x-goog-api-key` header (never URL query strings) and the 2026
- * Flash model fallback chain on HTTP 404.
- */
-export async function callGeminiChatWithFallback(params: {
-  apiKey: string;
+export function buildGeminiChatRequestBody(params: {
   systemPrompt: string;
   turns: ReadonlyArray<GeminiChatMessageTurn>;
-  models?: readonly string[];
-  fetchImpl?: typeof fetch;
-}): Promise<GeminiChatCallResult> {
+  includeThinkingConfig?: boolean;
+  maxOutputTokens?: number;
+  thinkingBudget?: number;
+}) {
   const {
-    apiKey,
     systemPrompt,
     turns,
-    models = GEMINI_CHAT_MODEL_CHAIN,
-    fetchImpl = fetch,
+    includeThinkingConfig = true,
+    maxOutputTokens = GEMINI_CHAT_MAX_OUTPUT_TOKENS,
+    thinkingBudget = GEMINI_CHAT_THINKING_BUDGET,
   } = params;
 
   const contents = turns.map((turn) => ({
@@ -368,14 +425,99 @@ export async function callGeminiChatWithFallback(params: {
     parts: [{ text: turn.text }],
   }));
 
-  let lastStatus = 502;
-  let lastErrorText = '';
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0.4,
+    maxOutputTokens,
+  };
 
-  for (const model of models) {
+  if (includeThinkingConfig) {
+    generationConfig.thinkingConfig = {
+      thinkingBudget,
+    };
+  }
+
+  return {
+    systemInstruction: {
+      parts: [{ text: systemPrompt }],
+    },
+    contents,
+    generationConfig,
+  };
+}
+
+function joinContinuedReplyText(initialText: string, continuationText: string): string {
+  const first = initialText.trimEnd();
+  const second = continuationText.trimStart();
+  if (!second) return first;
+  if (!first) return second;
+
+  // If the continuation begins with a markdown block (heading, list, newline) or
+  // the initial text ends with sentence punctuation, separate cleanly.
+  if (
+    /^(#{1,4}\s|[-*•]\s|\d+[.)]\s)/.test(second) ||
+    /[.!?:\n]$/.test(first)
+  ) {
+    return `${first}\n${second}`;
+  }
+  // If continuation starts with punctuation (comma, period, closing paren), join directly.
+  if (/^[,.;:!?)\]]/.test(second)) {
+    return `${first}${second}`;
+  }
+  return `${first} ${second}`;
+}
+
+/**
+ * Invokes Gemini `generateContent` for multi-turn personal finance advisor chat
+ * using ONLY the `x-goog-api-key` header (never URL query strings):
+ * - Configures a generous `maxOutputTokens` (`8192`) and controlled `thinkingBudget` (`512`)
+ *   so internal reasoning never starves the visible reply.
+ * - Retries cleanly without `thinkingConfig` if a fallback model rejects it with HTTP `400`.
+ * - Falls back across the 2026 Flash model chain on HTTP `404`.
+ * - Joins all non-thought candidate text parts (`part.thought !== true`) and automatically
+ *   continues once if `finishReason === 'MAX_TOKENS'`, surfacing `wasTruncated` otherwise.
+ */
+export async function callGeminiChatWithFallback(params: {
+  apiKey: string;
+  systemPrompt: string;
+  turns: ReadonlyArray<GeminiChatMessageTurn>;
+  models?: readonly string[];
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+  thinkingBudget?: number;
+}): Promise<GeminiChatCallResult> {
+  const {
+    apiKey,
+    systemPrompt,
+    turns,
+    models = GEMINI_CHAT_MODEL_CHAIN,
+    fetchImpl = fetch,
+    timeoutMs = GEMINI_CHAT_TIMEOUT_MS,
+    maxOutputTokens = GEMINI_CHAT_MAX_OUTPUT_TOKENS,
+    thinkingBudget = GEMINI_CHAT_THINKING_BUDGET,
+  } = params;
+
+  async function invokeModelOnce(
+    model: string,
+    activeTurns: ReadonlyArray<GeminiChatMessageTurn>,
+    includeThinkingConfig: boolean
+  ): Promise<
+    | { networkError: true }
+    | { networkError: false; ok: true; extracted: ExtractedGeminiCandidate }
+    | { networkError: false; ok: false; status: number; errorText: string }
+  > {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 30_000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
+      const payload = buildGeminiChatRequestBody({
+        systemPrompt,
+        turns: activeTurns,
+        includeThinkingConfig,
+        maxOutputTokens,
+        thinkingBudget,
+      });
+
       const res = await fetchImpl(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
@@ -384,61 +526,52 @@ export async function callGeminiChatWithFallback(params: {
             'Content-Type': 'application/json',
             'x-goog-api-key': apiKey,
           },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: systemPrompt }],
-            },
-            contents,
-            generationConfig: {
-              temperature: 0.4,
-              maxOutputTokens: 1024,
-            },
-          }),
+          body: JSON.stringify(payload),
           signal: controller.signal,
         }
       );
 
       if (res.ok) {
         const json = await res.json();
-        const parts = json?.candidates?.[0]?.content?.parts;
-        const replyText = Array.isArray(parts)
-          ? parts
-              .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
-              .join('')
-              .trim()
-          : '';
-
-        if (!replyText) {
-          return {
-            ok: false,
-            mappedError: {
-              status: 502,
-              code: 'UPSTREAM_ERROR',
-              error:
-                'Gemini returned an empty response. Please try asking again.',
-            },
-          };
-        }
-
         return {
+          networkError: false,
           ok: true,
-          modelUsed: model,
-          replyText,
+          extracted: extractGeminiCandidateText(json),
         };
       }
 
-      lastStatus = res.status;
-      lastErrorText = await res.text().catch(() => '');
-
-      if (res.status === 404) {
-        continue;
-      }
-
+      const errorText = await res.text().catch(() => '');
       return {
+        networkError: false,
         ok: false,
-        mappedError: classifyGeminiUpstreamError(res.status, lastErrorText),
+        status: res.status,
+        errorText,
       };
     } catch {
+      return { networkError: true };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  let lastStatus = 502;
+  let lastErrorText = '';
+
+  for (const model of models) {
+    let usedThinkingConfig = true;
+    let attempt = await invokeModelOnce(model, turns, true);
+
+    // If this model rejects thinkingConfig with HTTP 400, retry cleanly without thinkingConfig
+    if (
+      !attempt.networkError &&
+      !attempt.ok &&
+      isUnsupportedThinkingConfigError(attempt.status, attempt.errorText)
+    ) {
+      usedThinkingConfig = false;
+      attempt = await invokeModelOnce(model, turns, false);
+    }
+
+    if (attempt.networkError) {
       return {
         ok: false,
         mappedError: {
@@ -448,9 +581,85 @@ export async function callGeminiChatWithFallback(params: {
             'Network timeout or error while contacting Gemini AI. Please check your connection and try again.',
         },
       };
-    } finally {
-      clearTimeout(timeoutId);
     }
+
+    if (!attempt.ok) {
+      lastStatus = attempt.status;
+      lastErrorText = attempt.errorText;
+
+      if (attempt.status === 404) {
+        continue;
+      }
+
+      return {
+        ok: false,
+        mappedError: classifyGeminiUpstreamError(attempt.status, attempt.errorText),
+      };
+    }
+
+    const { text: initialReplyText, finishReason } = attempt.extracted;
+
+    if (!initialReplyText) {
+      return {
+        ok: false,
+        mappedError: {
+          status: 502,
+          code: 'UPSTREAM_ERROR',
+          error:
+            'Gemini returned an empty response. Please try asking again.',
+        },
+      };
+    }
+
+    // If Gemini hit MAX_TOKENS, seamlessly attempt a single bounded continuation
+    if (finishReason === 'MAX_TOKENS') {
+      const continuationTurns: GeminiChatMessageTurn[] = [
+        ...turns,
+        { role: 'model', text: initialReplyText },
+        {
+          role: 'user',
+          text: 'Continue seamlessly from the exact point where your previous response stopped. Do not repeat earlier text.',
+        },
+      ];
+
+      const contAttempt = await invokeModelOnce(
+        model,
+        continuationTurns,
+        usedThinkingConfig
+      );
+
+      if (!contAttempt.networkError && contAttempt.ok && contAttempt.extracted.text) {
+        const combinedText = joinContinuedReplyText(
+          initialReplyText,
+          contAttempt.extracted.text
+        );
+        const finalReason = contAttempt.extracted.finishReason;
+        return {
+          ok: true,
+          modelUsed: model,
+          replyText: combinedText,
+          finishReason: finalReason,
+          wasTruncated: finalReason === 'MAX_TOKENS',
+        };
+      }
+
+      // Preserve the partial response and surface truncation explicitly
+      return {
+        ok: true,
+        modelUsed: model,
+        replyText: initialReplyText,
+        finishReason: 'MAX_TOKENS',
+        wasTruncated: true,
+      };
+    }
+
+    return {
+      ok: true,
+      modelUsed: model,
+      replyText: initialReplyText,
+      finishReason,
+      wasTruncated: false,
+    };
   }
 
   return {
