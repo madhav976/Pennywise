@@ -7,7 +7,7 @@ export async function GET(request: Request) {
   const code = requestUrl.searchParams.get('code');
   const tokenHash = requestUrl.searchParams.get('token_hash');
   const type = requestUrl.searchParams.get('type') as EmailOtpType | null;
-  const next = requestUrl.searchParams.get('next') || '/dashboard';
+  const next = '/dashboard';
   const origin = requestUrl.origin;
 
   const supabase = await createServerSupabase();

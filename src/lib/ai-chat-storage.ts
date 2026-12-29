@@ -1,3 +1,4 @@
+import { privateCache } from '@/lib/private-cache';
 import { type AiChatMessage } from '@/lib/ai-chat';
 
 export interface AiConversation {
@@ -39,8 +40,8 @@ function resolveStorage(
 ): AiConversationStorageLike | null {
   if (storage !== undefined) return storage;
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      return window.localStorage;
+    if (typeof window !== 'undefined') {
+      return privateCache;
     }
   } catch {
     // Ignore storage errors

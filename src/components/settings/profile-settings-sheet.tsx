@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
@@ -139,6 +140,7 @@ export function ProfileSettingsSheet() {
   const handleTestConnection = async () => {
     if (isTestingKey || isSavingKey || isRemovingKey) return;
     setKeyFeedback(null);
+    if (!window.confirm('Send your API key through PennyWise to Google Gemini to test the connection?')) return;
     setIsTestingKey(true);
     try {
       const res = await testAndSaveByokKey('gemini', geminiKeyInput);
@@ -438,17 +440,22 @@ export function ProfileSettingsSheet() {
             />
             <div className="min-w-0">
               <p className="font-semibold text-[#191B19] leading-snug">
-                {isSupabaseConnected ? 'Cloud Sync Active' : 'Local Encrypted Mode'}
+                {isSupabaseConnected ? 'Cloud Sync Active' : 'Offline'}
               </p>
               <p className="text-[11px] text-[#777F77] mt-0.5 leading-tight">
                 {isSupabaseConnected
-                  ? 'Supabase PostgreSQL · Multi-User RLS Enforced'
-                  : 'Local encrypted ledger'}
+                  ? 'Connected to Supabase'
+                  : 'Cloud sync unavailable'}
               </p>
             </div>
           </div>
         </div>
 
+        <nav className="flex flex-wrap justify-center gap-4 text-xs underline" aria-label="Account and privacy">
+          <Link onClick={closeSettingsSheet} href="/privacy">Privacy Policy</Link>
+          <Link onClick={closeSettingsSheet} href="/terms">Terms of Service</Link>
+          <Link onClick={closeSettingsSheet} className="text-red-700" href="/delete-account">Delete my profile</Link>
+        </nav>
         {/* Sign Out Action */}
         <button
           type="button"

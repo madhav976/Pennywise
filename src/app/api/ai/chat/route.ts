@@ -311,7 +311,7 @@ export async function POST(request: NextRequest) {
       isOffTopicRefusal: false,
     });
   } catch (error: any) {
-    console.error('[AI_CHAT] Fatal error:', error?.message || 'Unknown error');
+    console.error('[AI_CHAT] Request failed.');
     return NextResponse.json(
       {
         error: 'Unable to process your request right now. Please try again.',

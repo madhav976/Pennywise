@@ -49,7 +49,11 @@ import {
   validateTransferInput,
 } from '@/lib/money';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
-import { apiFetch, getAppOrigin, isCapacitorNative } from '@/lib/api-client';
+import { preparePrivateCache, privateCache } from '@/lib/private-cache';
+import { requestSignup, requestRecovery } from '@/lib/auth-requests';
+import { mobileLogin, useTestAuth } from '@/lib/mobile-test-auth';
+import { readSignupResult, type SignupResult } from '@/lib/signup-result';
+import { apiFetch, isCapacitorNative } from '@/lib/api-client';
 import {
   configureNativeStatusBar,
   hideNativeSplashScreen,
@@ -57,8 +61,6 @@ import {
   registerNativeKeyboardListeners,
 } from '@/lib/capacitor-runtime';
 import {
-  AUTH_SESSION_STORAGE_KEY,
-  AUTH_SIGNED_OUT_FLAG_KEY,
   EMPTY_LEDGER,
   executeSignOut,
   getLedgerStorageKey,
@@ -225,7 +227,7 @@ interface PennywiseContextValue {
     email: string,
     password: string,
     currency?: string
-  ) => Promise<{ ok: boolean; error?: string; requiresConfirmation?: boolean }>;
+  ) => Promise<SignupResult>;
   signOut: () => Promise<void>;
   updateProfile: (updates: { fullName?: string; currency?: string }) => void;
   sendPasswordResetEmail: (email: string) => Promise<{ ok: boolean; error?: string }>;
@@ -948,7 +950,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
     setLedger(finalState);
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem(getLedgerStorageKey(userId), JSON.stringify(finalState));
+        privateCache.setItem(getLedgerStorageKey(userId), JSON.stringify(finalState));
       } catch (e) {
         console.warn('Failed to persist local ledger mirror:', e);
       }
@@ -961,24 +963,29 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
     let mounted = true;
     setIsDataLoading(true);
 
-    const { cleanup } = initializeAndSyncSession({
-      getEpoch: () => authEpochRef.current,
-      isMounted: () => mounted,
-      fetchLedger: () => apiFetch('/api/ledger'),
-      getSupabaseClient: () => (isSupabaseConfigured() ? createClient() : null),
-      onApplySession: (nextUser, nextLedger) => {
-        setUser(nextUser);
-        persistLedger(nextUser.id, nextLedger);
-      },
-      onClearSession: () => {
-        setUser(null);
-        setLedger(EMPTY_LEDGER);
-      },
-      onFinishLoading: () => {
-        setIsAuthLoading(false);
-        setIsDataLoading(false);
-        void hideNativeSplashScreen();
-      },
+    let cleanup = () => {};
+    const epoch = authEpochRef.current;
+    void preparePrivateCache().then(() => {
+      if (!mounted || epoch !== authEpochRef.current) return;
+      cleanup = initializeAndSyncSession({
+        getEpoch: () => authEpochRef.current,
+        isMounted: () => mounted,
+        fetchLedger: () => apiFetch('/api/ledger'),
+        getSupabaseClient: () => (isSupabaseConfigured() ? createClient() : null),
+        onApplySession: (nextUser, nextLedger) => {
+          setUser(nextUser);
+          persistLedger(nextUser.id, nextLedger);
+        },
+        onClearSession: () => {
+          setUser(null);
+          setLedger(EMPTY_LEDGER);
+        },
+        onFinishLoading: () => {
+          setIsAuthLoading(false);
+          setIsDataLoading(false);
+          void hideNativeSplashScreen();
+        },
+      }).cleanup;
     });
 
     // Safety timer so native splash screen never hangs if initial network request is slow
@@ -1013,148 +1020,34 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       isSigningOutRef.current = false;
       setAuthTransition((prev) => (prev === 'signing_out' ? null : prev));
 
-      // 1. Try server-side login endpoint first to establish HTTP session cookies
       try {
-        const loginRes = await apiFetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: cleanEmail, password }),
+        const native = isCapacitorNative();
+        const res = useTestAuth(native) ? await mobileLogin(cleanEmail,password) : await apiFetch('/api/auth/login', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({email:cleanEmail,password,native}),
         });
-
-        if (authEpochRef.current !== loginEpoch) {
-          return { ok: false, error: 'Sign-in was superseded.' };
+        const login = await res.json();
+        if (!res.ok || !login.success) return {ok:false,error:login.error || 'Sign-in failed.'};
+        if (loginEpoch !== authEpochRef.current) return {ok:false,error:'Sign-in was superseded.'};
+        if (native) {
+          const client = createClient();
+          if (!client || !login.session || (await client.auth.setSession(login.session)).error)
+            return {ok:false,error:'Could not save your session securely.'};
         }
-
-        if (loginRes.ok) {
-          const lJson = await loginRes.json();
-          if (lJson.success && lJson.user) {
-            if (isSupabaseConfigured()) {
-              const supabase = createClient();
-              if (supabase) {
-                await supabase.auth.signInWithPassword({
-                  email: cleanEmail,
-                  password,
-                }).catch(() => {});
-              }
-            }
-
-            if (authEpochRef.current !== loginEpoch) {
-              return { ok: false, error: 'Sign-in was superseded.' };
-            }
-
-            const profile: UserProfile = {
-              id: lJson.user.id,
-              email: lJson.user.email,
-              fullName: lJson.user.fullName,
-              currency: lJson.user.currency,
-              createdAt: new Date().toISOString(),
-            };
-
-            const ledgerRes = await apiFetch('/api/ledger');
-            if (authEpochRef.current !== loginEpoch) {
-              return { ok: false, error: 'Sign-in was superseded.' };
-            }
-
-            if (ledgerRes.ok) {
-              const ledJson = await ledgerRes.json();
-              if (ledJson.success && ledJson.data) {
-                persistLedger(profile.id, ledJson.data.ledger);
-              } else {
-                setLedger(EMPTY_LEDGER);
-              }
-            } else {
-              setLedger(EMPTY_LEDGER);
-            }
-
-            setUser(profile);
-            saveAuthenticatedUserToStorage(profile);
-            showToast('success', `Welcome back, ${profile.fullName}`);
-            return { ok: true };
-          }
-        } else {
-          const errJson = await loginRes.json().catch(() => ({}));
-          if (loginRes.status === 401 || (errJson.error && !errJson.error.includes('not configured'))) {
-            return { ok: false, error: errJson.error || 'Invalid email or password.' };
-          }
-        }
+        const response = await apiFetch('/api/ledger');
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result?.success || !result.data?.user)
+          return {ok:false,error:'Signed in, but the PennyWise server could not load your ledger. Please retry.'};
+        if (loginEpoch !== authEpochRef.current) return {ok:false,error:'Sign-in was superseded.'};
+        const profile = result.data.user;
+        persistLedger(profile.id,result.data.ledger);
+        setUser(profile);
+        saveAuthenticatedUserToStorage(profile);
+        showToast('success','Welcome back, '+profile.fullName);
+        return {ok:true};
       } catch {
-        // Fall back to direct client-side Supabase authentication
+        return {ok:false,error:'Cannot reach PennyWise. Check your connection and try again.'};
       }
-
-      // 2. Client-side Supabase authentication fallback
-      if (isSupabaseConfigured()) {
-        const supabase = createClient();
-        if (supabase) {
-          try {
-            const { data, error } = await supabase.auth.signInWithPassword({
-              email: cleanEmail,
-              password,
-            });
-
-            if (authEpochRef.current !== loginEpoch) {
-              return { ok: false, error: 'Sign-in was superseded.' };
-            }
-
-            if (error) {
-              const msg = error.message || '';
-              if (/failed to fetch|network|fetch/i.test(msg)) {
-                return {
-                  ok: false,
-                  error:
-                    'Unable to reach Pennywise servers. Please check your internet connection and try again.',
-                };
-              }
-              return { ok: false, error: msg };
-            }
-
-            if (data.user) {
-              let profile: UserProfile = {
-                id: data.user.id,
-                email: data.user.email || cleanEmail,
-                fullName:
-                  data.user.user_metadata?.full_name ||
-                  cleanEmail.split('@')[0] ||
-                  'Pennywise User',
-                currency: data.user.user_metadata?.currency || 'INR',
-                createdAt: data.user.created_at,
-              };
-
-              const ledgerRes = await apiFetch('/api/ledger');
-              if (authEpochRef.current !== loginEpoch) {
-                return { ok: false, error: 'Sign-in was superseded.' };
-              }
-
-              if (ledgerRes.ok) {
-                const lJson = await ledgerRes.json();
-                if (lJson.success && lJson.data) {
-                  profile = lJson.data.user;
-                  persistLedger(profile.id, lJson.data.ledger);
-                } else {
-                  setLedger(EMPTY_LEDGER);
-                }
-              } else {
-                setLedger(EMPTY_LEDGER);
-              }
-
-              setUser(profile);
-              saveAuthenticatedUserToStorage(profile);
-              showToast('success', `Welcome back, ${profile.fullName}`);
-              return { ok: true };
-            }
-          } catch {
-            return {
-              ok: false,
-              error:
-                'Unable to reach Pennywise servers. Please check your internet connection and try again.',
-            };
-          }
-        }
-      }
-
-      return {
-        ok: false,
-        error: 'Invalid email or password. Please verify your credentials.',
-      };
     },
     [persistLedger, showToast]
   );
@@ -1165,7 +1058,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       email: string,
       password: string,
       currency: string = 'INR'
-    ): Promise<{ ok: boolean; error?: string; requiresConfirmation?: boolean }> => {
+    ): Promise<SignupResult> => {
       const cleanName = fullName.trim();
       const cleanEmail = email.trim().toLowerCase();
       if (!cleanName) return { ok: false, error: 'Please enter your name.' };
@@ -1180,9 +1073,8 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       isSigningOutRef.current = false;
       setAuthTransition((prev) => (prev === 'signing_out' ? null : prev));
 
-      // 1. Call dedicated server signup endpoint to create auth user and insert into public.profiles
       try {
-        const res = await apiFetch('/api/auth/signup', {
+        const res = useTestAuth(isCapacitorNative()) ? await requestSignup(cleanEmail,password,cleanName,currency) : await apiFetch('/api/auth/signup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1193,70 +1085,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
           }),
         });
 
-        const json = await res.json();
-
-        if (!res.ok || !json.success) {
-          return {
-            ok: false,
-            error: json.error || 'Failed to create your account in Supabase.',
-          };
-        }
-
-        // 2. Automatically log in via server login endpoint to establish session cookies
-        const loginRes = await apiFetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: cleanEmail,
-            password,
-          }),
-        });
-
-        if (loginRes.ok) {
-          const loginData = await loginRes.json();
-          if (loginData.success && loginData.user) {
-            if (isSupabaseConfigured()) {
-              const supabase = createClient();
-              if (supabase) {
-                await supabase.auth.signInWithPassword({
-                  email: cleanEmail,
-                  password,
-                }).catch(() => {});
-              }
-            }
-
-            const profile: UserProfile = {
-              id: loginData.user.id,
-              email: cleanEmail,
-              fullName: cleanName,
-              currency,
-              createdAt: new Date().toISOString(),
-            };
-            setUser(profile);
-            localStorage.removeItem(AUTH_SIGNED_OUT_FLAG_KEY);
-            localStorage.setItem(AUTH_SESSION_STORAGE_KEY, JSON.stringify(profile));
-
-            const lRes = await apiFetch('/api/ledger');
-            if (lRes.ok) {
-              const lJson = await lRes.json();
-              if (lJson.success && lJson.data) {
-                persistLedger(profile.id, lJson.data.ledger);
-              } else {
-                persistLedger(profile.id, EMPTY_LEDGER);
-              }
-            } else {
-              persistLedger(profile.id, EMPTY_LEDGER);
-            }
-
-            showToast('success', 'Account created! Welcome to Pennywise.');
-            return { ok: true, requiresConfirmation: false };
-          }
-        }
-
-        return {
-          ok: true,
-          requiresConfirmation: Boolean(json.requiresConfirmation),
-        };
+        return await readSignupResult(res);
       } catch (apiErr: any) {
         return {
           ok: false,
@@ -1264,12 +1093,13 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
         };
       }
     },
-    [persistLedger, showToast]
+    []
   );
 
   const signOut = useCallback(async () => {
     const isNative = isCapacitorNative();
 
+    if (user?.id) await defaultByokVault.removeKey('gemini',user.id);
     await executeSignOut({
       isSigningOut: () => isSigningOutRef.current,
       setSigningOut: (active) => {
@@ -1327,7 +1157,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
         }
       },
     });
-  }, [router]);
+  }, [router,user?.id]);
 
   const sendPasswordResetEmail = useCallback(
     async (email: string): Promise<{ ok: boolean; error?: string }> => {
@@ -1336,23 +1166,15 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: 'Please enter your email address.' };
       }
 
-      if (isSupabaseConfigured()) {
-        const supabase = createClient();
-        if (supabase) {
-          const origin = getAppOrigin();
-          const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-            redirectTo: `${origin}/auth/callback?type=recovery`,
-          });
-          if (error) {
-            return { ok: false, error: error.message };
-          }
-          showToast('success', 'Reset instructions sent to your email');
-          return { ok: true };
-        }
-      }
-
-      showToast('info', 'Password reset instructions sent');
-      return { ok: true };
+      try {
+        const res = useTestAuth(isCapacitorNative()) ? await requestRecovery(cleanEmail) : await apiFetch('/api/auth/recovery', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({email:cleanEmail}),
+        });
+        if (!res.ok) return {ok:false,error:(await res.json()).error};
+        showToast('success','Check your email for reset instructions.');
+        return {ok:true};
+      } catch { return {ok:false,error:'Could not request a password reset.'}; }
     },
     [showToast]
   );

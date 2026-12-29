@@ -93,6 +93,9 @@ export async function GET() {
     if (transactionsRes.error) throw transactionsRes.error;
     if (receiptsRes.error) throw receiptsRes.error;
     if (goalsRes.error) throw goalsRes.error;
+    for (const result of [transfersRes, receiptItemsRes, recurringRes, recurringSchedulesRes, recurringOccurrencesRes, profileRes]) {
+      if (result.error) throw result.error;
+    }
     if (contributionsRes.error) throw contributionsRes.error;
 
     // Group receipt items by receipt_id
@@ -283,9 +286,9 @@ export async function GET() {
       },
     });
   } catch (error: any) {
-    console.error('Failed to fetch ledger:', error);
+    console.error('Failed to fetch ledger.');
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to fetch user ledger' },
+      { success: false, error: 'Failed to fetch user ledger' },
       { status: 500 }
     );
   }

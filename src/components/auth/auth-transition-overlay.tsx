@@ -72,7 +72,7 @@ export function AuthTransitionOverlay({ mode }: AuthTransitionOverlayProps) {
 
         <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#9EA89E]">
           <ShieldCheck className="w-3.5 h-3.5 text-[#2E7D32]" />
-          <span>Pennywise · Encrypted Financial Session</span>
+          <span>Pennywise · Personal finance</span>
         </div>
       </div>
     </div>

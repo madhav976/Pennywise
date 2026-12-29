@@ -355,6 +355,7 @@ export function AiChatScreen() {
         return;
       }
 
+      if (!window.confirm('Send this message, recent chat history and account names, balances, recent transactions, goals and bills through PennyWise to Google Gemini using your API key? Leave out private details.')) return;
       const targetConvId = explicitConvId || ensureActiveAiConversationId();
 
       setLastFailedByConv((prev) => {

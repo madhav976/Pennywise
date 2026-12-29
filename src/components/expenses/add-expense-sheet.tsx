@@ -414,6 +414,7 @@ export function AddExpenseSheet() {
       return;
     }
 
+    if (!window.confirm('Send this receipt image through PennyWise to Google Gemini using your API key? Cover payment numbers and personal details first.')) return;
     const objectUrl = URL.createObjectURL(file);
     setPreviewImageUrl(objectUrl);
     setIsScanning(true);

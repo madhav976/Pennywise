@@ -135,7 +135,6 @@ export function buildFinancialContextSummary(
 
   const lines: string[] = [];
   lines.push(`USER PROFILE:`);
-  lines.push(`- Name: ${input.user.fullName || 'Pennywise Member'}`);
   lines.push(`- Currency: ${currency}`);
   lines.push(`- Reference Date: ${today}`);
   lines.push('');

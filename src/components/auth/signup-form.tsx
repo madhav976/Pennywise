@@ -1,8 +1,9 @@
 'use client';
 
+import packageInfo from '../../../package.json';
+
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { usePennywise } from '@/context/pennywise-context';
 import {
   Sparkles,
@@ -19,7 +20,6 @@ import {
 } from 'lucide-react';
 
 export function SignupForm() {
-  const router = useRouter();
   const { signUp, isSupabaseConnected } = usePennywise();
 
   const [fullName, setFullName] = useState('');
@@ -27,7 +27,7 @@ export function SignupForm() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [currency, setCurrency] = useState('INR');
-  const [agreeTerms, setAgreeTerms] = useState(true);
+  const [agreeTerms, setAgreeTerms] = useState(false);
 
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -76,14 +76,11 @@ export function SignupForm() {
       if (!res.ok) {
         setError(res.error || 'Failed to create your account.');
       } else {
-        // If Supabase requires email verification, display the confirmation screen
-        if ((res as any).requiresConfirmation) {
-          setSuccessConfirmation(
-            `A confirmation link has been sent to ${cleanEmail}. Please check your inbox to activate your account.`
-          );
-        } else {
-          window.location.href = '/dashboard';
-        }
+        setPassword('');
+        setConfirmPassword('');
+        setSuccessConfirmation(
+          `If this is a new account, open the confirmation link sent to ${cleanEmail} before signing in.`
+        );
       }
     } catch (err: any) {
       setError(err?.message || 'An error occurred during account creation.');
@@ -361,8 +358,7 @@ export function SignupForm() {
                     htmlFor="agree-terms"
                     className="text-[11px] text-[#777F77] leading-relaxed cursor-pointer select-none"
                   >
-                    I agree to the Pennywise Terms of Service and Privacy Policy. All
-                    financial data is private and encrypted.
+                    I agree to the <Link className="underline" href="/terms">Terms of Service</Link> and have read the <Link className="underline" href="/privacy">Privacy Policy</Link>.
                   </label>
                 </div>
 
@@ -403,7 +399,7 @@ export function SignupForm() {
 
           <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#9EA89E]">
             <ShieldCheck className="w-3.5 h-3.5 text-[#2E7D32]" />
-            <span>Row-level security isolation on PostgreSQL</span>
+            <span>PennyWise v{packageInfo.version}</span>
           </div>
         </div>
       </div>

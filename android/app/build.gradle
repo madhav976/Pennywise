@@ -1,14 +1,29 @@
 apply plugin: 'com.android.application'
 
+def releaseKey = System.getenv("PENNYWISE_KEYSTORE")
+def releaseBuild = gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }
+if (releaseBuild && !releaseKey && System.getenv("PENNYWISE_UNSIGNED_CHECK") != "1") {
+    throw new GradleException("Configure the release keystore before creating a distributable build.")
+}
 android {
+    signingConfigs {
+        if (releaseKey) {
+            release {
+                storeFile file(releaseKey)
+                storePassword System.getenv("PENNYWISE_STORE_PASSWORD")
+                keyAlias System.getenv("PENNYWISE_KEY_ALIAS")
+                keyPassword System.getenv("PENNYWISE_KEY_PASSWORD")
+            }
+        }
+    }
     namespace = "com.pennywise.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.pennywise.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.0.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -18,6 +33,8 @@ android {
     }
     buildTypes {
         release {
+            if (releaseKey) signingConfig signingConfigs.release
+            debuggable false
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

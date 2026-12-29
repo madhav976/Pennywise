@@ -311,7 +311,7 @@ export function ResetPasswordForm() {
 
           <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#9EA89E]">
             <ShieldCheck className="w-3.5 h-3.5 text-[#2E7D32]" />
-            <span>Encrypted authentication session</span>
+            <span>Account recovery</span>
           </div>
         </div>
       </div>

@@ -1,0 +1,44 @@
+{
+  "privacy": [
+    "Privacy Policy",
+    [
+      "Your financial records",
+      "PennyWise is a personal finance tracker maintained by Madhav Saini. Your email, profile, currency, accounts, transactions, transfers, receipts, goals and recurring entries are processed by the PennyWise backend on Vercel and stored using Supabase to provide authentication, sync and reporting. Passwords pass through the backend to Supabase Auth."
+    ],
+    [
+      "On your device",
+      "The app keeps an offline profile, ledger and chat history. Android uses secure storage. The web app uses an encrypted browser database for the offline snapshot and cookies for sign-in. Browser storage does not protect against someone using your unlocked browser or scripts running on the same site. Sign out after using shared devices."
+    ],
+    [
+      "Optional Google Gemini features",
+      "Manual tracking does not require Gemini. Key testing sends your key through our backend to Google. Scanning sends your key and receipt image. Chat sends your key, message, recent chat history and financial details including account names, balances, recent transactions, bills and goals. Google processes requests under its Gemini API terms. Remove sensitive details before sharing. Removing a saved key does not revoke it at Google."
+    ],
+    [
+      "Retention and deletion",
+      "Records remain until you remove them or delete your profile. Deleting your profile removes active account data. Log out on each device to clear local copies. Keyed digests of login and registration attempts are eligible for cleanup after one day when a new request arrives. Provider logs, backups and prior Gemini requests can have separate retention periods."
+    ],
+    [
+      "Control and support",
+      "Open Settings to remove your Gemini key, sign out or delete your profile. For help, contact the maintainer via the support link below. Never post financial details, passwords or API keys in public issues."
+    ]
+  ],
+  "terms": [
+    "Terms of Service",
+    [
+      "Using PennyWise",
+      "Use your own email and accurate information. Keep your password, device and optional Gemini key private. Do not access other accounts, disrupt the service or upload data you have no right to share."
+    ],
+    [
+      "Check your entries",
+      "PennyWise records information you supply. Recording a transfer does not move money between banks. Receipts and AI responses may contain mistakes. Verify totals and dates before saving. This tracker does not provide professional financial advice."
+    ],
+    [
+      "Optional services",
+      "Google Gemini requests use your own key and may consume your quota or incur charges under your agreement with Google. You can track spending without AI."
+    ],
+    [
+      "Availability",
+      "Keep independent copies of important records. Service interruptions and sync errors can occur. You may stop using the service or delete your profile at any time. Nothing here limits rights that cannot legally be excluded."
+    ]
+  ]
+}

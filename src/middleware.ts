@@ -2,7 +2,12 @@ import { type NextRequest } from 'next/server';
 import { updateSession } from '@/lib/supabase/middleware';
 
 export async function middleware(request: NextRequest) {
-  return await updateSession(request);
+  const response = await updateSession(request);
+  if (request.nextUrl.pathname.startsWith('/api/')) response.headers.set('Cache-Control','private, no-store');
+  response.headers.set('X-Content-Type-Options','nosniff');
+  response.headers.set('Referrer-Policy','no-referrer');
+  response.headers.set('X-Frame-Options','DENY');
+  return response;
 }
 
 export const config = {

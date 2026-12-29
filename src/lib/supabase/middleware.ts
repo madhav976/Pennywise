@@ -37,6 +37,11 @@ export async function updateSession(request: NextRequest) {
   const isApiRoute = pathname.startsWith('/api/');
   const origin = request.headers.get('origin');
 
+  if (isApiRoute && origin && !['GET','OPTIONS'].includes(request.method)
+      && origin !== request.nextUrl.origin && !ALLOWED_ANDROID_ORIGINS.has(origin)) {
+    return NextResponse.json({error:'Origin not allowed.'},{status:403});
+  }
+
   // 1. Handle CORS preflight OPTIONS requests on API routes
   if (isApiRoute && request.method === 'OPTIONS') {
     const preflightResponse = new NextResponse(null, { status: 204 });

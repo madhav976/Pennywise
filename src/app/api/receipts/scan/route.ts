@@ -89,7 +89,6 @@ export async function POST(request: NextRequest) {
     let mimeType = 'image/jpeg';
     let ocrTextFallback = '';
     let fileBytesBuffer: Buffer | null = null;
-    let originalFileName = 'upload';
     let originalMime = 'image/jpeg';
     let originalSizeBytes = 0;
 
@@ -104,13 +103,11 @@ export async function POST(request: NextRequest) {
       }
 
       if (file) {
-        originalFileName = file.name;
         originalMime = file.type;
         originalSizeBytes = file.size;
 
         const isAllowedMime =
-          ALLOWED_MIME_TYPES.includes(file.type.toLowerCase()) ||
-          file.type.startsWith('image/');
+          ALLOWED_MIME_TYPES.includes(file.type.toLowerCase());
 
         if (!isAllowedMime) {
           console.warn(
@@ -153,6 +150,11 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    if (fileBytesBuffer && (fileBytesBuffer.length > MAX_FILE_SIZE_BYTES ||
+        !ALLOWED_MIME_TYPES.includes(originalMime))) {
+      return NextResponse.json({error:'Unsupported image or file over 10 MB.'},{status:400});
+    }
+
     if (!fileBytesBuffer && !ocrTextFallback) {
       console.warn(`[RECEIPT_SCAN_DIAGNOSTIC] Stage: ${currentStage} | Error: No image or text provided`);
       return NextResponse.json(
@@ -162,7 +164,7 @@ export async function POST(request: NextRequest) {
     }
 
     console.log(
-      `[RECEIPT_SCAN_DIAGNOSTIC] Stage: upload_received | File: ${originalFileName} | Size: ${originalSizeBytes}B | MIME: ${originalMime}`
+      `[RECEIPT_SCAN_DIAGNOSTIC] Stage: upload_received | Size: ${originalSizeBytes}B | MIME: ${originalMime}`
     );
 
     // Image Preprocessing using Sharp (Orientation correction, resolution normalization)
@@ -171,13 +173,15 @@ export async function POST(request: NextRequest) {
       currentStage = 'image_preprocessing';
       const prepStart = Date.now();
       try {
-        const sharpInstance = sharp(fileBytesBuffer);
+        const sharpInstance = sharp(fileBytesBuffer, {limitInputPixels: 50000000});
         const meta = await sharpInstance.metadata();
+        if (!['jpeg','png','webp','heif'].includes(meta.format))
+          return NextResponse.json({error:'Unsupported receipt format.'},{status:400});
 
         // 1. Auto-rotate based on EXIF tag (resolves sideways/upside-down mobile camera photos)
         // 2. Downscale huge images to max 2048px (maintains text fidelity while keeping payload small)
         // 3. Convert to normalized JPEG
-        processedBuffer = await sharp(fileBytesBuffer)
+        processedBuffer = await sharp(fileBytesBuffer, {limitInputPixels: 50000000})
           .rotate()
           .resize({
             width: 2048,
@@ -194,12 +198,8 @@ export async function POST(request: NextRequest) {
         console.log(
           `[RECEIPT_SCAN_DIAGNOSTIC] Stage: image_preprocessing | Original: ${meta.width}x${meta.height} (${meta.format}) -> Preprocessed: ${processedBuffer.length}B in ${Date.now() - prepStart}ms`
         );
-      } catch (sharpError: any) {
-        console.warn(
-          `[RECEIPT_SCAN_DIAGNOSTIC] Stage: image_preprocessing | Warning: Sharp preprocessing failed, using raw buffer. ${sharpError?.message}`
-        );
-        imageBase64 = fileBytesBuffer.toString('base64');
-        mimeType = originalMime || 'image/jpeg';
+      } catch {
+        return NextResponse.json({error:'Could not safely decode this image. Try a smaller JPEG.'},{status:400});
       }
     }
 
@@ -379,10 +379,7 @@ CRITICAL EXTRACTION RULES:
 
     const validated = AiExtractionSchema.safeParse(rawParsed);
     if (!validated.success) {
-      console.warn(
-        `[RECEIPT_SCAN_DIAGNOSTIC] Stage: validation_error | Schema errors:`,
-        validated.error.errors
-      );
+
       return NextResponse.json(
         {
           error:
@@ -470,20 +467,12 @@ CRITICAL EXTRACTION RULES:
       warnings,
     };
 
-    console.log(
-      `[RECEIPT_SCAN_DIAGNOSTIC] Stage: complete | Merchant: "${result.merchantName}" | Total: ${result.totalAmount} ${result.currency} | Items: ${result.items.length} | NeedsReview: ${result.needsReview} | TotalTime: ${Date.now() - startTime}ms`
-    );
-
     return NextResponse.json({ data: result });
   } catch (error: any) {
-    console.error(
-      `[RECEIPT_SCAN_DIAGNOSTIC] Fatal error at stage "${currentStage}":`,
-      error?.message || error
-    );
+    console.error('Receipt processing failed at',currentStage);
     return NextResponse.json(
       {
         error:
-          error?.message ||
           'Failed to process receipt image. Please try again or enter expense manually.',
       },
       { status: 500 }

@@ -1,5 +1,7 @@
 'use client';
 
+import packageInfo from '../../../package.json';
+
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -66,7 +68,7 @@ export function LoginForm() {
       if (isCapacitorNative()) {
         router.replace('/dashboard');
       } else {
-        window.location.replace('/dashboard');
+        window.location.replace(new URLSearchParams(window.location.search).get('next') === '/delete-account' ? '/delete-account' : '/dashboard');
       }
     } catch (err: any) {
       setError(
@@ -247,7 +249,7 @@ export function LoginForm() {
 
           <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#9EA89E]">
             <ShieldCheck className="w-3.5 h-3.5 text-[#2E7D32]" />
-            <span>End-to-end encrypted financial storage</span>
+            <span>PennyWise v{packageInfo.version}</span>
           </div>
         </div>
       </div>

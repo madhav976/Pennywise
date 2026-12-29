@@ -80,7 +80,7 @@ export function MissingGeminiKeyModal({
 
   const isChat = feature === 'chat';
   const featureDescription = isChat
-    ? 'To chat with Pennywise AI, add your personal Google Gemini API key in Settings first. Your key stays encrypted for your account and is never shared.'
+    ? 'To chat with Pennywise AI, add your personal Google Gemini API key in Settings first. PennyWise passes your key to Google for AI requests.'
     : 'To scan receipt photos with Gemini Vision OCR, add your personal Google Gemini API key in Settings first. Sample demo receipts and manual entry remain available anytime.';
 
   return createPortal(

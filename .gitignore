@@ -43,3 +43,15 @@ supabase/.temp/
 
 # IDE metadata
 .idea/
+
+# Release credentials and artifacts
+*.keystore
+*.jks
+*.p12
+*.apk
+*.aab
+key.properties
+keystore.properties
+.env.*
+!.env.example
+/release/

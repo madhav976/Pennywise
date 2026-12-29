@@ -1,120 +1,27 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { createServerClient } from '@supabase/ssr';
-import { cookies } from 'next/headers';
-import { createAdminSupabase } from '@/lib/supabase/admin';
+import { authMessage } from '@/lib/auth-requests';
+import { NextResponse } from 'next/server';
+import { createServerSupabase } from '@/lib/supabase/server';
+import { failure, isolatedAuth, limitAuth } from '@/lib/auth-guard';
 
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const email = body?.email ? String(body.email).trim().toLowerCase() : '';
-    const password = body?.password ? String(body.password) : '';
-
-    if (!email || !password) {
-      return NextResponse.json(
-        { success: false, error: 'Email and password are required.' },
-        { status: 400 }
-      );
-    }
-
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const key =
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    if (!url || !key) {
-      return NextResponse.json(
-        { success: false, error: 'Supabase authentication service is not configured on the server.' },
-        { status: 503 }
-      );
-    }
-
-    const cookieStore = await cookies();
-    const response = NextResponse.json({ success: true });
-
-    const supabase = createServerClient(url, key, {
-      cookies: {
-        getAll() {
-          return cookieStore.getAll();
-        },
-        setAll(cookiesToSet: Array<{ name: string; value: string; options?: any }>) {
-          cookiesToSet.forEach(({ name, value, options }) => {
-            cookieStore.set(name, value, options);
-            response.cookies.set(name, value, options);
-          });
-        },
-      },
-    });
-
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-
-    if (error || !data.user) {
-      return NextResponse.json(
-        { success: false, error: error?.message || 'Invalid email or password.' },
-        { status: 401 }
-      );
-    }
-
-    // Ensure profile row exists in public.profiles
-    const admin = createAdminSupabase();
-    let profileData: { full_name?: string; currency?: string } | null = null;
-    if (admin) {
-      const { data: existingProfile } = await admin
-        .from('profiles')
-        .select('full_name, currency')
-        .eq('id', data.user.id)
-        .maybeSingle();
-
-      profileData = existingProfile;
-
-      if (!existingProfile) {
-        const defaultName =
-          data.user.user_metadata?.full_name ||
-          data.user.user_metadata?.name ||
-          email.split('@')[0];
-        const defaultCurrency =
-          data.user.user_metadata?.currency || 'INR';
-
-        await admin.from('profiles').upsert({
-          id: data.user.id,
-          email,
-          full_name: defaultName,
-          currency: defaultCurrency,
-        });
-      }
-    }
-
-    const fullName =
-      profileData?.full_name ||
-      data.user.user_metadata?.full_name ||
-      email.split('@')[0];
-    const currency =
-      profileData?.currency ||
-      data.user.user_metadata?.currency ||
-      'INR';
-
-    return NextResponse.json(
-      {
-        success: true,
-        user: {
-          id: data.user.id,
-          email: data.user.email || email,
-          fullName,
-          currency,
-        },
-      },
-      {
-        status: 200,
-        headers: response.headers,
-      }
-    );
-  } catch (err: any) {
-    console.error('Error in /api/auth/login:', err);
-    return NextResponse.json(
-      { success: false, error: err?.message || 'Authentication failed' },
-      { status: 500 }
-    );
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!email || email.length > 254 || typeof body.password !== 'string' || body.password.length > 256)
+      return failure('Check email and password.');
+    const blocked = await limitAuth(req,'login',email);
+    if (blocked) return blocked;
+    const native = body.native === true;
+    const client = native ? isolatedAuth() : await createServerSupabase();
+    if (!client) return failure('Login unavailable.',503);
+    const {data,error} = await client.auth.signInWithPassword({email,password:body.password});
+    if (error?.status === 429) return failure(authMessage(error,'Please try again later.'),429);
+    if (error || !data.user?.email_confirmed_at || !data.session)
+      return failure('Check your credentials and confirm your email before signing in.',401);
+    return NextResponse.json({success:true,session:native ? {
+      access_token:data.session.access_token, refresh_token:data.session.refresh_token
+    } : undefined},{headers:{'Cache-Control':'no-store'}});
+  } catch {
+    return failure('Login unavailable.',503);
   }
 }

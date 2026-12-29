@@ -1,3 +1,4 @@
+import { nativeSessionStorage } from '@/lib/private-cache';
 import { createBrowserClient } from '@supabase/ssr';
 import { createClient as createSupabaseClient } from '@supabase/supabase-js';
 import { isCapacitorNative } from '@/lib/api-client';
@@ -41,10 +42,10 @@ export function createClient() {
     if (isCapacitorNative()) {
       browserClientInstance = createSupabaseClient(url, key, {
         auth: {
-          storage: window.localStorage,
+          storage: nativeSessionStorage,
           persistSession: true,
           autoRefreshToken: true,
-          detectSessionInUrl: true,
+          detectSessionInUrl: false,
         },
       });
     } else {

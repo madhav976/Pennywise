@@ -1,3 +1,4 @@
+import { flushPrivateCache, privateCache } from '@/lib/private-cache';
 import {
   Account,
   AccountTransfer,
@@ -73,14 +74,14 @@ function resolveDefaultStorage(storage?: Storage | null): Storage | null {
   if (storage !== undefined) {
     return storage;
   }
-  if (typeof window !== 'undefined' && window.localStorage) {
-    return window.localStorage;
+  if (typeof window !== 'undefined') {
+    return privateCache;
   }
   return null;
 }
 
 /**
- * Restores the cached authenticated user profile and ledger from localStorage.
+ * Restores the cached authenticated user profile and ledger from private cache.
  *
  * Security & Sign-Out Guarantees:
  * - Strictly respects `AUTH_SIGNED_OUT_FLAG_KEY`: never restores a cached account
@@ -149,7 +150,7 @@ export function restoreCachedSessionFromStorage(
 }
 
 /**
- * Persists the authenticated user profile to localStorage and clears any prior signed-out flag.
+ * Persists the authenticated user profile to private cache and clears any prior signed-out flag.
  */
 export function saveAuthenticatedUserToStorage(
   user: UserProfile,
@@ -167,7 +168,7 @@ export function saveAuthenticatedUserToStorage(
 }
 
 /**
- * Clears the cached user profile from localStorage.
+ * Clears the cached user profile from private cache.
  * When `markExplicitSignOut` is true, also sets `AUTH_SIGNED_OUT_FLAG_KEY = 'true'`
  * so offline restarts never restore the signed-out account.
  */
@@ -179,7 +180,8 @@ export function clearCachedSessionFromStorage(
   if (!targetStorage) return;
 
   try {
-    targetStorage.removeItem(AUTH_SESSION_STORAGE_KEY);
+    if (targetStorage === privateCache) privateCache.clear();
+    else targetStorage.removeItem(AUTH_SESSION_STORAGE_KEY);
     if (markExplicitSignOut) {
       targetStorage.setItem(AUTH_SIGNED_OUT_FLAG_KEY, 'true');
     }
@@ -223,7 +225,7 @@ export interface SessionSyncControllerOptions {
  * Orchestrates Pennywise startup session restoration, auth-state listener registration,
  * and authoritative server synchronization:
  *
- * 1. Restores cached user and ledger from localStorage FIRST (respecting `AUTH_SIGNED_OUT_FLAG_KEY`).
+ * 1. Restores cached user and ledger from private cache FIRST (respecting `AUTH_SIGNED_OUT_FLAG_KEY`).
  * 2. Registers `supabase.auth.onAuthStateChange` independently of the initial network call,
  *    wrapping listener network calls in their own try/catch and preventing duplicate initial syncs.
  * 3. Synchronizes with `/api/ledger`:
@@ -313,30 +315,38 @@ export function initializeAndSyncSession(
             event === 'TOKEN_REFRESHED'
           ) {
             const listenerEpoch = options.getEpoch();
-            try {
-              const refreshRes = await options.fetchLedger();
-              if (isStale(listenerEpoch)) return;
-
-              if (refreshRes.ok) {
-                const rJson = await refreshRes.json();
+            // Defer native fetch until Supabase has released its auth callback lock.
+            if (targetStorage === privateCache) {
+              setTimeout(() => { if (!isStale(listenerEpoch)) void refresh(); },0);
+              return;
+            }
+            await refresh();
+            async function refresh() {
+              try {
+                const refreshRes = await options.fetchLedger();
                 if (isStale(listenerEpoch)) return;
-                if (rJson?.success && rJson?.data?.user) {
-                  const syncedLedger = normalizeLedgerState(rJson.data.ledger);
-                  saveAuthenticatedUserToStorage(
-                    rJson.data.user,
-                    targetStorage
-                  );
-                  options.onApplySession(
-                    rJson.data.user,
-                    syncedLedger,
-                    'server'
-                  );
+
+                if (refreshRes.ok) {
+                  const rJson = await refreshRes.json();
+                  if (isStale(listenerEpoch)) return;
+                  if (rJson?.success && rJson?.data?.user) {
+                    const syncedLedger = normalizeLedgerState(rJson.data.ledger);
+                    saveAuthenticatedUserToStorage(
+                      rJson.data.user,
+                      targetStorage
+                    );
+                    options.onApplySession(
+                      rJson.data.user,
+                      syncedLedger,
+                      'server'
+                    );
+                  }
+                } else if (refreshRes.status === 401) {
+                  handleUnauthorizedResponse(listenerEpoch);
                 }
-              } else if (refreshRes.status === 401) {
-                handleUnauthorizedResponse(listenerEpoch);
+              } catch {
+                // Preserve cached state offline.
               }
-            } catch {
-              // Network failure inside auth listener: preserve existing cached session offline
             }
           }
         }
@@ -469,7 +479,7 @@ export async function executeSignOut(
       return 'aborted_by_epoch';
     }
 
-    // 2. Web-only cookie cleanup bounded by a short timeout (Capacitor Android uses Bearer + localStorage, not cookies)
+    // 2. Web-only cookie cleanup bounded by a short timeout (Capacitor Android uses Bearer + private cache, not cookies)
     const deviceOffline = options.isOffline ? options.isOffline() : false;
     if (!options.isNative && !deviceOffline && options.performRemoteWebLogout) {
       const timeoutMs = options.remoteTimeoutMs ?? DEFAULT_WEB_LOGOUT_TIMEOUT_MS;
@@ -499,6 +509,8 @@ export async function executeSignOut(
       return 'aborted_by_epoch';
     }
 
+    if (targetStorage === privateCache) await flushPrivateCache();
+    if (options.getEpoch() !== signOutEpoch) return 'aborted_by_epoch';
     options.onNavigateToLogin();
     return 'signed_out';
   } finally {

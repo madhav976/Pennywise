@@ -1,0 +1,1 @@
+window.pennywiseRelease = null;
