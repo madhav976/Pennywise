@@ -15,10 +15,38 @@ export function authMessage(error: {code?: string; status?: number}, fallback: s
   return fallback;
 }
 
+// Only use deployment configuration for email links. Request headers can be spoofed.
+function emailLink(path: '/login' | '/reset-password'): string | undefined {
+  const production = process.env.VERCEL_ENV === 'production';
+  const domain = production && process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  const candidates = [process.env.NEXT_PUBLIC_APP_URL?.trim(), domain && `https://${domain}`];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      const base = new URL(candidate);
+      const local = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
+      if (base.username || base.password || (production && local)) continue;
+      if (base.protocol !== 'https:' && !(local && base.protocol === 'http:')) continue;
+      return new URL(path, base.origin).href;
+    } catch {
+      // Try the production domain if the configured URL is malformed.
+    }
+  }
+}
+
+function missingEmailLink() {
+  return Response.json({
+    success: false,
+    error: 'The app is missing a valid address for email links. Please contact support.',
+  }, {status: 503});
+}
+
 export async function requestSignup(email:string,password:string,fullName:string,currency:string) {
+  const emailRedirectTo = emailLink('/login');
+  if (!emailRedirectTo) return missingEmailLink();
   const {data,error} = await isolatedAuth().auth.signUp({email,password,options:{
     data:{full_name:fullName,currency},
-    emailRedirectTo:new URL('/login',process.env.NEXT_PUBLIC_APP_URL).href
+    emailRedirectTo
   }});
   if (error && error.code !== 'user_already_exists') {
     return Response.json({success:false,error:authMessage(error,'Unable to send confirmation email.')},
@@ -29,9 +57,9 @@ export async function requestSignup(email:string,password:string,fullName:string
 }
 
 export async function requestRecovery(email:string) {
-  const {error} = await isolatedAuth().auth.resetPasswordForEmail(email,{
-    redirectTo:new URL('/reset-password',process.env.NEXT_PUBLIC_APP_URL).href
-  });
+  const redirectTo = emailLink('/reset-password');
+  if (!redirectTo) return missingEmailLink();
+  const {error} = await isolatedAuth().auth.resetPasswordForEmail(email,{redirectTo});
   return error ? Response.json({success:false,error:authMessage(error,'Reset email could not be sent.')},{status:error.status === 429 ? 429 : 400})
     : Response.json({success:true});
 }

@@ -1,4 +1,4 @@
-import {beforeEach,describe,it,expect,vi} from 'vitest';
+import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest';
 import {NextRequest} from 'next/server';
 const fake = vi.hoisted(()=>({
   rpc:vi.fn(),signUp:vi.fn(),signInWithPassword:vi.fn(),deleteUser:vi.fn(),
@@ -26,6 +26,7 @@ const request = (body:object)=>new NextRequest('https://example.org/api/auth/tes
   method:'POST',body:JSON.stringify(body),headers:{'content-type':'application/json'},
 });
 const user = {id:'user-a',email:credentials.email,email_confirmed_at:'2026-01-01'};
+afterEach(() => vi.unstubAllEnvs());
 beforeEach(()=>{
   vi.resetAllMocks();
   vi.stubEnv('SUPABASE_SECRET_KEY','unit-test-only');
@@ -53,8 +54,53 @@ describe('public release boundaries',()=>{
     fake.signUp.mockResolvedValue({data:{session:null}});
     expect(await (await signup(request(credentials))).json()).toEqual({success:true,requiresConfirmation:true});
     expect(fake.signUp.mock.calls[0][0]).not.toHaveProperty('email_confirm');
+    expect(fake.signUp.mock.calls[0][0].options.emailRedirectTo).toBe('https://example.org/login');
     expect(fake.signInWithPassword).not.toHaveBeenCalled();
     expect(JSON.stringify(fake.rpc.mock.calls)).not.toContain(credentials.email);
+  });
+  it.each([undefined, '', 'invalid url', 'javascript:alert(1)', 'http://localhost:3000'])(
+    'uses the production domain when NEXT_PUBLIC_APP_URL is %s', async (configured) => {
+      vi.stubEnv('NEXT_PUBLIC_APP_URL', configured);
+      vi.stubEnv('VERCEL_ENV', 'production');
+      vi.stubEnv('VERCEL_PROJECT_PRODUCTION_URL', 'app.example.org');
+      fake.signUp.mockResolvedValue({data:{session:null}});
+      fake.resetPasswordForEmail.mockResolvedValue({error:null});
+      const registration = await signup(request(credentials));
+      expect(await registration.json()).toEqual({success:true,requiresConfirmation:true});
+      expect(fake.signUp.mock.calls[0][0].options.emailRedirectTo).toBe('https://app.example.org/login');
+      expect((await recovery(request(credentials))).ok).toBe(true);
+      expect(fake.resetPasswordForEmail.mock.calls[0][1].redirectTo).toBe('https://app.example.org/reset-password');
+    }
+  );
+  it('reports invalid JSON before calling the account service', async () => {
+    const req = new NextRequest('https://example.org/api/auth/signup',{method:'POST',body:'{'});
+    expect((await signup(req)).status).toBe(400);
+    expect(fake.rpc).not.toHaveBeenCalled();
+    expect(fake.signUp).not.toHaveBeenCalled();
+  });
+  it('logs only the failed stage when a provider throws', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      fake.signUp.mockRejectedValue(new Error(credentials.email));
+      const response = await signup(request(credentials));
+      expect(response.status).toBe(503);
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(credentials.email);
+      expect(JSON.stringify(logged.mock.calls)).toContain('registration');
+      expect(await response.text()).not.toContain(credentials.email);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+  it('does not trust request headers or use production links in a preview', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', undefined);
+    vi.stubEnv('VERCEL_PROJECT_PRODUCTION_URL', 'app.example.org');
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    const req = request(credentials);
+    req.headers.set('x-forwarded-host','untrusted.example.org');
+    const response = await signup(req);
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toContain('email links');
+    expect(fake.signUp).not.toHaveBeenCalled();
   });
   it('reports email quota errors without treating the address as verified',async()=>{
     fake.signUp.mockResolvedValue({data:{session:null},error:{code:'over_email_send_rate_limit',status:429}});

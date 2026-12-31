@@ -11,14 +11,19 @@ const SignupSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  let stage = 'validation';
   try {
-    const parsed = SignupSchema.safeParse(await req.json());
+    const parsed = SignupSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return failure('Check your email, password, name and currency.');
     const {fullName,email,password,currency} = parsed.data;
+    stage = 'rate limit';
     const blocked = await limitAuth(req,'signup',email);
     if (blocked) return blocked;
+    stage = 'registration';
     return await requestSignup(email,password,fullName,currency);
   } catch {
+    // Never log the request body or provider error, which may include credentials.
+    console.error('[auth/signup] Unexpected failure during', stage);
     return failure('Unable to register. Try again later.',503);
   }
 }
