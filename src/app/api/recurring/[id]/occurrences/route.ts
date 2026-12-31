@@ -49,7 +49,7 @@ export async function POST(
         {
           success: false,
           error:
-            parsed.error.errors[0]?.message ||
+            parsed.error.issues[0]?.message ||
             'Invalid recurring payment action payload.',
         },
         { status: 400 }

@@ -230,7 +230,7 @@ export async function fetchUserLedgerAction() {
 export async function createAccountServerAction(input: z.infer<typeof AccountInputSchema>) {
   const parsed = AccountInputSchema.safeParse(input);
   if (!parsed.success) {
-    return { success: false, error: parsed.error.errors[0]?.message || 'Invalid account data' };
+    return { success: false, error: parsed.error.issues[0]?.message || 'Invalid account data' };
   }
 
   const supabase = await createServerSupabase();
@@ -273,7 +273,7 @@ export async function createTransactionServerAction(
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.errors[0]?.message || 'Invalid transaction data',
+      error: parsed.error.issues[0]?.message || 'Invalid transaction data',
     };
   }
 

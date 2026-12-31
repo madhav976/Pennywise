@@ -61,7 +61,7 @@ export async function PUT(req: NextRequest) {
 
     if (!parsed.success) {
       return NextResponse.json(
-        { success: false, error: parsed.error.errors[0]?.message || 'Invalid profile information' },
+        { success: false, error: parsed.error.issues[0]?.message || 'Invalid profile information' },
         { status: 400 }
       );
     }

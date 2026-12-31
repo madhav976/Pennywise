@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          error: parsed.error.errors[0]?.message || 'Invalid transfer details',
+          error: parsed.error.issues[0]?.message || 'Invalid transfer details',
         },
         { status: 400 }
       );
