@@ -4,6 +4,7 @@ import {
   ReceiptItemInput,
   ScannedReceiptExtraction,
 } from '@/types/pennywise';
+import { getLocalTodayDateString } from './recurring-schedule';
 import { roundMoney } from '@/lib/money';
 
 interface CategoryRule {
@@ -294,7 +295,8 @@ export function parseIndianCurrency(raw: string | undefined | null): number | nu
  */
 export function parseRawReceiptText(
   rawText: string,
-  receiptHash: string
+  receiptHash: string,
+  fallbackDate = getLocalTodayDateString()
 ): ScannedReceiptExtraction {
   const cleanLines = rawText
     .split(/\r?\n/)
@@ -308,7 +310,7 @@ export function parseRawReceiptText(
         'The uploaded receipt appears blurry, blank, or unreadable. Please upload a clearer photo or enter details manually.',
       receiptHash,
       merchantName: '',
-      transactionDate: new Date().toISOString().slice(0, 10),
+      transactionDate: fallbackDate,
       totalAmount: 0,
       currency: 'INR',
       items: [],
@@ -359,7 +361,7 @@ export function parseRawReceiptText(
   }
 
   // 2. Identify Date & Time
-  let transactionDate = new Date().toISOString().slice(0, 10);
+  let transactionDate = fallbackDate;
   let purchaseDateConfidence = 0.5;
   let purchaseTime: string | undefined;
 
@@ -633,9 +635,10 @@ export const SAMPLE_RECEIPT_TEXTS: Record<
   groceries: {
     label: 'FreshMart Groceries Receipt',
     subtitle: 'Tests multi-item grocery categorization',
-    rawText: `RELIANCE SMART SUPERSTORE
+    get rawText() {
+      return `RELIANCE SMART SUPERSTORE
 Tax Invoice #RS-90412
-Date: ${new Date().toISOString().slice(0, 10)}
+Date: ${getLocalTodayDateString()}
 --------------------------------
 Organic Whole Milk 2L     2 x 85.00   170.00
 Hass Avocados Pack        1 x 240.00  240.00
@@ -645,14 +648,16 @@ Extra Virgin Olive Oil    1 x 650.00  650.00
 --------------------------------
 Subtotal                             1365.00
 GST (5%)                               68.25
-Grand Total                          1433.25`,
+Grand Total                          1433.25`;
+    },
   },
   dining: {
     label: 'Blue Tokai Coffee Receipt',
     subtitle: 'Tests cafe & dining extraction',
-    rawText: `BLUE TOKAI COFFEE ROASTERS
+    get rawText() {
+      return `BLUE TOKAI COFFEE ROASTERS
 Order #BT-4418
-Date: ${new Date().toISOString().slice(0, 10)}
+Date: ${getLocalTodayDateString()}
 --------------------------------
 Iced Oat Milk Latte       1 x 290.00  290.00
 Almond Croissant          1 x 230.00  230.00
@@ -660,14 +665,16 @@ Avocado Sourdough Toast   1 x 340.00  340.00
 --------------------------------
 Subtotal                              860.00
 GST (5%)                               43.00
-Grand Total                           903.00`,
+Grand Total                           903.00`;
+    },
   },
   healthcare: {
     label: 'Target Supercenter (Pharmacy Items)',
     subtitle: 'Tests item-aware AI override over general merchant',
-    rawText: `TARGET SUPERCENTER
+    get rawText() {
+      return `TARGET SUPERCENTER
 Store #1842
-Date: ${new Date().toISOString().slice(0, 10)}
+Date: ${getLocalTodayDateString()}
 --------------------------------
 Paracetamol 500mg Strip   2 x 45.00    90.00
 Vitamin D3 Supplements    1 x 420.00  420.00
@@ -676,7 +683,8 @@ Antiseptic Bandages Box   1 x 120.00  120.00
 --------------------------------
 Subtotal                              980.00
 Tax (12%)                             117.60
-Grand Total                          1097.60`,
+Grand Total                          1097.60`;
+    },
   },
 };
 

@@ -58,6 +58,7 @@ export function TransactionsScreen() {
     accounts,
     transactions,
     transfers,
+    today,
     selectedMonth,
     setSelectedMonth,
     monthlyAnalytics,
@@ -93,7 +94,7 @@ export function TransactionsScreen() {
   // Distinct available months from transactions + transfers + current selectedMonth
   const availableMonths = useMemo(() => {
     const set = new Set<string>([
-      new Date().toISOString().slice(0, 7),
+      today.slice(0, 7),
       selectedMonth,
     ]);
     for (const tx of transactions) {
@@ -105,7 +106,7 @@ export function TransactionsScreen() {
       }
     }
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [transactions, transfers, selectedMonth]);
+  }, [transactions, transfers, selectedMonth, today]);
 
   // Unified chronological history (Transactions + Account Transfers)
   const filteredHistoryItems = useMemo<ChronologicalHistoryItem[]>(() => {

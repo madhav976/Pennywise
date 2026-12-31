@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { getLocalTodayDateString } from '@/lib/recurring-schedule';
 import { usePennywise } from '@/context/pennywise-context';
 import { GOAL_ICONS } from '@/lib/categories';
 import { calculateGoalMetrics, formatCurrency, roundMoney } from '@/lib/money';
@@ -76,7 +77,7 @@ export function GoalsScreen() {
   const [recAmount, setRecAmount] = useState('');
   const [recFrequency, setRecFrequency] = useState<RecurringFrequency>('monthly');
   const [recStartDate, setRecStartDate] = useState(() =>
-    new Date().toISOString().slice(0, 10)
+    getLocalTodayDateString()
   );
   const [recSourceAccId, setRecSourceAccId] = useState('');
   const [recEnabled, setRecEnabled] = useState(true);
@@ -156,7 +157,7 @@ export function GoalsScreen() {
     setRecStartDate(
       existingRule
         ? existingRule.startDate
-        : new Date().toISOString().slice(0, 10)
+        : getLocalTodayDateString()
     );
     setRecSourceAccId(existingRule?.sourceAccountId || accounts[0]?.id || '');
     setRecEnabled(existingRule ? existingRule.isEnabled : true);

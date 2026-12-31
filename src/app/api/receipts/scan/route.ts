@@ -12,6 +12,7 @@ import {
   normalizeCategoryName,
   parseRawReceiptText,
 } from '@/lib/receipt-intelligence';
+import { parseCalendarDate } from '@/lib/recurring-schedule';
 import { roundMoney } from '@/lib/money';
 import { requireAuthUser } from '@/lib/server-auth';
 import {
@@ -216,7 +217,7 @@ export async function POST(request: NextRequest) {
       console.log(
         `[RECEIPT_SCAN_DIAGNOSTIC] Stage: sample_ocr_parser | Text length: ${ocrTextFallback.length}`
       );
-      const extraction = parseRawReceiptText(ocrTextFallback, receiptHash);
+      const extraction = parseRawReceiptText(ocrTextFallback, receiptHash, '');
       return NextResponse.json({ data: extraction });
     }
 
@@ -442,10 +443,8 @@ CRITICAL EXTRACTION RULES:
       qualityWarning: warnings.length > 0 ? warnings[0] : undefined,
       receiptHash,
       merchantName: String(data.merchant_name || '').trim(),
-      transactionDate:
-        data.purchase_date && /^\d{4}-\d{2}-\d{2}$/.test(data.purchase_date)
-          ? data.purchase_date
-          : new Date().toISOString().slice(0, 10),
+      // A missing date is resolved in the review form using the device's local day.
+      transactionDate: data.purchase_date && parseCalendarDate(data.purchase_date) ? data.purchase_date : '',
       purchaseTime: data.purchase_time || undefined,
       currency: data.currency || 'INR',
       subtotal,

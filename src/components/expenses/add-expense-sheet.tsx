@@ -59,6 +59,7 @@ export function AddExpenseSheet() {
   const {
     user,
     accounts,
+    today,
     isAddExpenseSheetOpen,
     activeAddMode,
     initialTransactionType,
@@ -104,7 +105,8 @@ export function AddExpenseSheet() {
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [taxAmount, setTaxAmount] = useState('');
-  const [txDate, setTxDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateOverride, setTxDate] = useState<string | null>(null);
+  const txDate = dateOverride ?? today;
   const [category, setCategory] = useState<TransactionCategoryName>('Food & Dining');
   const [categoryReasoning, setCategoryReasoning] = useState<string>('');
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
@@ -310,9 +312,7 @@ export function AddExpenseSheet() {
       setCategory(
         initialTransactionType === 'income' ? 'Salary' : 'Food & Dining'
       );
-      if (initialTransactionDate) {
-        setTxDate(initialTransactionDate);
-      }
+      setTxDate(initialTransactionDate);
     }
   }, [
     isAddExpenseSheetOpen,
@@ -346,7 +346,7 @@ export function AddExpenseSheet() {
     setTitle('');
     setAmount('');
     setTaxAmount('');
-    setTxDate(new Date().toISOString().slice(0, 10));
+    setTxDate(null);
     setCategory(nextType === 'income' ? 'Salary' : 'Food & Dining');
     setCategoryReasoning('');
     setSelectedAccountId(accounts[0]?.id || '');
@@ -376,7 +376,7 @@ export function AddExpenseSheet() {
     setTitle(data.merchantName || '');
     setAmount(data.totalAmount > 0 ? String(data.totalAmount) : '');
     setTaxAmount(data.taxAmount !== undefined ? String(data.taxAmount) : '');
-    setTxDate(data.transactionDate || new Date().toISOString().slice(0, 10));
+    setTxDate(data.transactionDate || null);
     setCategory(data.suggestedCategory || 'Other');
     setCategoryReasoning(data.categoryReasoning || '');
     setPaymentMethod(data.paymentMethod || 'UPI');

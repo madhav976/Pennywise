@@ -33,7 +33,7 @@ export function TransferMoneySheet({
   onClose,
   onCreateSecondAccount,
 }: TransferMoneySheetProps) {
-  const { user, accounts, transferBetweenAccounts } = usePennywise();
+  const { user, accounts, today, transferBetweenAccounts } = usePennywise();
   const currency = user?.currency || 'INR';
 
   // Live source account reference from ledger state
@@ -50,9 +50,8 @@ export function TransferMoneySheet({
 
   const [toAccountId, setToAccountId] = useState<string>('');
   const [amountInput, setAmountInput] = useState<string>('');
-  const [transferDate, setTransferDate] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
-  );
+  const [dateOverride, setTransferDate] = useState<string | null>(null);
+  const transferDate = dateOverride ?? today;
   const [note, setNote] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -64,7 +63,7 @@ export function TransferMoneySheet({
     const others = accounts.filter((a) => a.id !== liveSourceAccount.id);
     setToAccountId(others[0]?.id || '');
     setAmountInput('');
-    setTransferDate(new Date().toISOString().slice(0, 10));
+    setTransferDate(null);
     setNote('');
     setErrorMessage(null);
     setIsSubmitting(false);

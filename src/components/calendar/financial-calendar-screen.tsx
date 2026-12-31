@@ -43,7 +43,6 @@ import {
 import {
   formatCalendarDateShort,
   formatFrequencyLabel,
-  getLocalTodayDateString,
   parseCalendarDate,
   validateRecurringScheduleInput,
 } from '@/lib/recurring-schedule';
@@ -125,11 +124,11 @@ export function FinancialCalendarScreen() {
     createRecurringSchedule,
     markRecurringOccurrencePaid,
     skipRecurringOccurrence,
+    today,
   } = usePennywise();
 
   const prefersReducedMotion = useReducedMotion();
   const currency = user?.currency || 'INR';
-  const today = useMemo(() => getLocalTodayDateString(), []);
   const todayParts = useMemo(
     () => parseCalendarDate(today) || { year: 2026, month: 11, day: 1 },
     [today]
@@ -151,6 +150,17 @@ export function FinancialCalendarScreen() {
   const [selectedDate, setSelectedDate] = useState(
     initialFocusParts && calendarFocusDate ? calendarFocusDate : today
   );
+
+  const previousDay = useRef(today);
+  useEffect(() => {
+    if (previousDay.current === today) return;
+    if (selectedDate === previousDay.current && !calendarFocusDate) {
+      setSelectedDate(today);
+      setViewYear(todayParts.year);
+      setViewMonth(todayParts.month);
+    }
+    previousDay.current = today;
+  }, [today, todayParts, selectedDate, calendarFocusDate]);
 
   useEffect(() => {
     if (!calendarFocusDate) return;

@@ -11,7 +11,6 @@ import {
 import { formatCurrency } from '@/lib/money';
 import {
   formatCalendarDateShort,
-  getLocalTodayDateString,
 } from '@/lib/recurring-schedule';
 
 function getDotColorClass(dotKind: CalendarEventDotKind, isToday: boolean): string {
@@ -89,10 +88,10 @@ export function HomeCalendarWidget() {
     recurringOccurrences,
     openCalendarOnDate,
     setActiveTab,
+    today,
   } = usePennywise();
 
   const currency = user?.currency || 'INR';
-  const today = useMemo(() => getLocalTodayDateString(), []);
 
   const windowData = useMemo(
     () =>

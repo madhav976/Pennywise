@@ -9,6 +9,7 @@ const CreateGoalSchema = z.object({
   targetDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
   icon: z.string().min(1).default('smartphone'),
   imageUrl: z.string().url().optional().or(z.literal('')),
+  initialContributionDate: z.iso.date().optional(),
   initialContribution: z.number().min(0).optional(),
   initialSourceAccountId: z.string().uuid().optional().or(z.literal('')),
 });
@@ -142,7 +143,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = parsed.data.initialContributionDate ?? new Date().toISOString().split('T')[0];
       const { data: contribData, error: contribErr } = await supabase
         .from('goal_contributions')
         .insert({

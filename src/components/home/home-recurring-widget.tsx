@@ -7,7 +7,6 @@ import { formatCurrency } from '@/lib/money';
 import {
   buildRecurringHomeSummary,
   formatCalendarDateShort,
-  getLocalTodayDateString,
 } from '@/lib/recurring-schedule';
 
 export function HomeRecurringWidget() {
@@ -17,10 +16,10 @@ export function HomeRecurringWidget() {
     recurringSchedules,
     recurringOccurrences,
     setActiveTab,
+    today,
   } = usePennywise();
 
   const currency = user?.currency || 'INR';
-  const today = useMemo(() => getLocalTodayDateString(), []);
 
   const summary = useMemo(
     () =>

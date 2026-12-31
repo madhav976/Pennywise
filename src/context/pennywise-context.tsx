@@ -50,6 +50,7 @@ import {
 } from '@/lib/money';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { preparePrivateCache, privateCache } from '@/lib/private-cache';
+import { watchLocalDay } from '@/lib/local-day';
 import { requestSignup, requestRecovery } from '@/lib/auth-requests';
 import { mobileLogin, useTestAuth } from '@/lib/mobile-test-auth';
 import { readSignupResult, type SignupResult } from '@/lib/signup-result';
@@ -138,6 +139,7 @@ interface PennywiseContextValue {
   isSupabaseConnected: boolean;
   activeTab: NavTab;
   setActiveTab: (tab: NavTab) => void;
+  today: string; // Local calendar date, YYYY-MM-DD
   selectedMonth: string; // YYYY-MM
   setSelectedMonth: (month: string) => void;
   accounts: Account[];
@@ -427,10 +429,6 @@ function generateId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function getCurrentMonthKey(): string {
-  return new Date().toISOString().slice(0, 7);
-}
-
 export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -438,7 +436,13 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
   const [isAuthLoading, setIsAuthLoading] = useState(true);
   const [isDataLoading, setIsDataLoading] = useState(false);
   const [activeTab, setActiveTabState] = useState<NavTab>('home');
-  const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentMonthKey);
+  const [today, setToday] = useState(() => getLocalTodayDateString());
+  useEffect(() => watchLocalDay(setToday), []);
+  const [monthOverride, setMonthOverride] = useState<string | null>(null);
+  const selectedMonth = monthOverride ?? today.slice(0, 7);
+  const setSelectedMonth = useCallback((month: string) => {
+    setMonthOverride(month === getLocalTodayDateString().slice(0, 7) ? null : month);
+  }, []);
   const [ledger, setLedger] = useState<LedgerState>(EMPTY_LEDGER);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [authTransition, setAuthTransition] = useState<AuthTransitionMode | null>(null);
@@ -1679,7 +1683,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: msg };
       }
     },
-    [user, ledger, isReceiptHashDuplicate, persistLedger, showToast]
+    [user, ledger, isReceiptHashDuplicate, persistLedger, showToast, setSelectedMonth]
   );
 
   const updateTransaction = useCallback(
@@ -1851,6 +1855,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
             targetDate: input.targetDate,
             icon: input.icon || 'smartphone',
             initialContribution: initContrib,
+            initialContributionDate: getLocalTodayDateString(),
             initialSourceAccountId: input.sourceAccountId,
           }),
         });
@@ -2022,7 +2027,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
             goalId: input.goalId,
             sourceAccountId: input.sourceAccountId,
             amount: amt,
-            contributionDate: input.contributionDate,
+            contributionDate: input.contributionDate ?? getLocalTodayDateString(),
             notes: input.notes?.trim(),
           }),
         });
@@ -2211,7 +2216,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
 
   const processDueRecurringContributions = useCallback(async () => {
     if (!user) return { processedCount: 0 };
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getLocalTodayDateString();
 
     let workingAccounts = [...ledger.accounts];
     let workingGoals = [...ledger.goals];
@@ -2302,14 +2307,13 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!user || ledger.recurringRules.length === 0) return;
-    const today = new Date().toISOString().slice(0, 10);
     const hasDue = ledger.recurringRules.some(
       (r) => r.isEnabled && r.nextRunDate <= today
     );
     if (hasDue) {
       processDueRecurringContributions();
     }
-  }, [user, ledger.recurringRules, processDueRecurringContributions]);
+  }, [user, ledger.recurringRules, processDueRecurringContributions, today]);
 
   // ---------------------------------------------------------------------------
   // MODULE 5: RECURRING EXPENSES & SUBSCRIPTIONS
@@ -2973,6 +2977,7 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       isSupabaseConnected,
       activeTab,
       setActiveTab,
+      today,
       selectedMonth,
       setSelectedMonth,
       accounts: ledger.accounts,
@@ -3057,7 +3062,9 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       isSupabaseConnected,
       activeTab,
       setActiveTab,
+      today,
       selectedMonth,
+      setSelectedMonth,
       ledger,
       monthlyAnalytics,
       toasts,

@@ -62,10 +62,10 @@ export function RecurringSubscriptionsScreen() {
     markRecurringOccurrencePaid,
     skipRecurringOccurrence,
     setActiveTab,
+    today,
   } = usePennywise();
 
   const currency = user?.currency || 'INR';
-  const today = useMemo(() => getLocalTodayDateString(), []);
 
   // Filter state
   const [filter, setFilter] = useState<FilterTab>('all');
@@ -97,7 +97,8 @@ export function RecurringSubscriptionsScreen() {
     useState<RecurringExpenseSchedule | null>(null);
   const [payingDueDate, setPayingDueDate] = useState('');
   const [paidAmount, setPaidAmount] = useState('');
-  const [paidDate, setPaidDate] = useState(() => getLocalTodayDateString());
+  const [paidDateOverride, setPaidDate] = useState<string | null>(null);
+  const paidDate = paidDateOverride ?? today;
   const [paidAccountId, setPaidAccountId] = useState('');
   const [recordTransaction, setRecordTransaction] = useState(true);
   const [paidNotes, setPaidNotes] = useState('');
@@ -224,7 +225,7 @@ export function RecurringSubscriptionsScreen() {
     setPayingSchedule(schedule);
     setPayingDueDate(dueDate);
     setPaidAmount(String(schedule.amount));
-    setPaidDate(getLocalTodayDateString());
+    setPaidDate(null);
     setPaidAccountId(schedule.accountId || accounts[0]?.id || '');
     setRecordTransaction(true);
     setPaidNotes('');
