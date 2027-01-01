@@ -17,7 +17,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Verify Android application and signing identity
@@ -29,14 +29,21 @@ jobs:
           version=$(jq -er .version "$manifest")
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ $version == "$(jq -er .version package.json)" ]]
-          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
+          trap 'echo "Verification failed at line $LINENO" >&2' ERR
+          echo "Checking package for v$version"
           info=$("$tools/aapt" dump badging "$apk")
           grep -Fq "package: name='com.pennywise.app' versionCode='$(jq -er .versionCode "$manifest")' versionName='$version'" <<< "$info"
           if grep -q application-debuggable <<< "$info"; then exit 1; fi
           signer=$("$tools/apksigner" verify --verbose --print-certs "$apk")
+          echo "$signer"
           cert=3d0ccf672574db2f0b6a9be45f430cfe4f5c8de0d54a281c51cf8d7633201e99
-          grep -Fxq "Signer #1 certificate SHA-256 digest: $cert" <<< "$signer"
+          grep -Fixq "Signer #1 certificate SHA-256 digest: $cert" <<< "$signer"
           [[ $cert == "$(jq -er .certificate "$manifest")" ]]
+          echo "Checking APK size and SHA-256"
           [[ $(stat -c%s "$apk") == "$(jq -er .size "$manifest")" ]]
           file="PennyWise-v$version.apk"
           cp "$apk" "$file"
