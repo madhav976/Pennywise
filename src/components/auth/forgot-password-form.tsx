@@ -22,6 +22,12 @@ export function ForgotPasswordForm() {
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
 
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).has('expired')) {
+      setError('This reset link is no longer valid. Request a new one below.');
+    }
+  }, []);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);

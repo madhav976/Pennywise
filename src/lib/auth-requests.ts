@@ -56,6 +56,24 @@ export async function requestSignup(email:string,password:string,fullName:string
   return Response.json({success:true,requiresConfirmation:true});
 }
 
+export async function requestConfirmation(email: string) {
+  const emailRedirectTo = emailLink('/login');
+  if (!emailRedirectTo) return missingEmailLink();
+  const { error } = await isolatedAuth().auth.resend({
+    type: 'signup', email, options: { emailRedirectTo },
+  });
+  if (error?.status === 429) return Response.json({
+    success: false, error: authMessage(error, 'Wait before requesting another link.'),
+  }, { status: 429 });
+  if (error && error.code !== 'user_not_found' && error.code !== 'email_exists') {
+    return Response.json({
+      success: false, error: 'Email delivery is unavailable. Try again later.',
+    }, { status: 503 });
+  }
+  // Do not reveal whether this address is registered or already confirmed.
+  return Response.json({ success: true });
+}
+
 export async function requestRecovery(email:string) {
   const redirectTo = emailLink('/reset-password');
   if (!redirectTo) return missingEmailLink();

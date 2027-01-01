@@ -54,6 +54,7 @@ import { watchLocalDay } from '@/lib/local-day';
 import { requestSignup, requestRecovery } from '@/lib/auth-requests';
 import { mobileLogin, useTestAuth } from '@/lib/mobile-test-auth';
 import { readSignupResult, type SignupResult } from '@/lib/signup-result';
+import { App } from '@capacitor/app';
 import { apiFetch, isCapacitorNative } from '@/lib/api-client';
 import {
   configureNativeStatusBar,
@@ -907,6 +908,22 @@ export function PennywiseProvider({ children }: { children: React.ReactNode }) {
       activeTab,
     };
   }, [isAddExpenseSheetOpen, activeTab]);
+
+  // Cold starts already route signed-out users to login. A warm intent can only
+  // navigate there, never select an account, sign anyone out or supply a token.
+  useEffect(() => {
+    if (!isCapacitorNative() || user || isAuthLoading) return;
+    let active = true;
+    const listener = App.addListener('appUrlOpen', ({ url }) => {
+      if (active && (url === 'pennywise://login/' || url === 'pennywise://login')) {
+        router.replace('/login');
+      }
+    });
+    return () => {
+      active = false;
+      void listener.then(handle => handle.remove()).catch(() => {});
+    };
+  }, [router, user, isAuthLoading]);
 
   // Initialize Capacitor Android native runtime (StatusBar, Keyboard, Hardware Back Button)
   useEffect(() => {

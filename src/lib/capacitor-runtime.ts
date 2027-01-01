@@ -139,6 +139,7 @@ export function handleAndroidBackPress(
   // Priority 4: Secondary auth routes can navigate back to /login
   const isSecondaryAuthRoute =
     state.pathname === '/signup' ||
+    state.pathname === '/verify-email' ||
     state.pathname === '/forgot-password' ||
     state.pathname === '/reset-password';
 

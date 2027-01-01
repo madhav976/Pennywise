@@ -1,5 +1,6 @@
 'use client';
 
+import { pendingSignup, rememberSignup } from '@/lib/verification';
 import packageInfo from '../../../package.json';
 
 import React, { useEffect, useState } from 'react';
@@ -30,6 +31,14 @@ export function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void pendingSignup().then(value => {
+      if (active && value) setEmail(current => current || value);
+    });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (!loading) return;
@@ -66,6 +75,7 @@ export function LoginForm() {
 
       succeeded = true;
       if (isCapacitorNative()) {
+        await rememberSignup('');
         router.replace('/dashboard');
       } else {
         window.location.replace(new URLSearchParams(window.location.search).get('next') === '/delete-account' ? '/delete-account' : '/dashboard');
@@ -233,6 +243,9 @@ export function LoginForm() {
               )}
             </button>
           </form>
+          <Link href="/verify-email" className="block text-center text-xs font-semibold text-[#40513E] underline underline-offset-4">
+            Resend verification email
+          </Link>
         </div>
 
         {/* Footer */}

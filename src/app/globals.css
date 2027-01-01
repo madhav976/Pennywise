@@ -79,6 +79,17 @@ body {
   scrollbar-width: none;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .pw-verified-check path {
+    stroke-dasharray: 30;
+    animation: pw-draw-check 480ms ease-out 140ms both;
+  }
+  @keyframes pw-draw-check {
+    from { stroke-dashoffset: 30; }
+    to { stroke-dashoffset: 0; }
+  }
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;

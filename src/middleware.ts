@@ -1,8 +1,13 @@
-import { type NextRequest } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { updateSession } from '@/lib/supabase/middleware';
 
 export async function middleware(request: NextRequest) {
-  const response = await updateSession(request);
+  const verifiedPage = request.nextUrl.pathname === '/email-verified';
+  const response = !verifiedPage ? await updateSession(request)
+    : request.cookies.get('pw-confirmed')?.value === '1'
+      ? NextResponse.next()
+      : NextResponse.redirect(new URL('/login', request.url));
+  if (verifiedPage) response.headers.set('Cache-Control','private, no-store');
   if (request.nextUrl.pathname.startsWith('/api/')) response.headers.set('Cache-Control','private, no-store');
   response.headers.set('X-Content-Type-Options','nosniff');
   response.headers.set('Referrer-Policy','no-referrer');

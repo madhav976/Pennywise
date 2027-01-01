@@ -203,7 +203,8 @@ export async function apiFetch(
   }
 
   const isPublicAuthEndpoint =
-    path.startsWith('/api/auth/login') || path.startsWith('/api/auth/signup');
+    path.startsWith('/api/auth/login') || path.startsWith('/api/auth/signup') ||
+    path === '/api/auth/resend';
 
   if (!headers.has('Authorization')) {
     const token = await getValidAccessToken(false);

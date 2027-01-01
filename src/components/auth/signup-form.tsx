@@ -1,5 +1,7 @@
 'use client';
 
+import { VerificationInbox } from './verification';
+import { rememberSignup, startResendDelay } from '@/lib/verification';
 import packageInfo from '../../../package.json';
 
 import React, { useState } from 'react';
@@ -13,7 +15,6 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
-  CheckCircle2,
   Loader2,
   ArrowRight,
   ShieldCheck,
@@ -78,9 +79,9 @@ export function SignupForm() {
       } else {
         setPassword('');
         setConfirmPassword('');
-        setSuccessConfirmation(
-          `If this is a new account, open the confirmation link sent to ${cleanEmail} before signing in.`
-        );
+        startResendDelay();
+        await rememberSignup(cleanEmail);
+        setSuccessConfirmation(cleanEmail);
       }
     } catch (err: any) {
       setError(err?.message || 'An error occurred during account creation.');
@@ -88,6 +89,8 @@ export function SignupForm() {
       setLoading(false);
     }
   }
+
+  if (successConfirmation) return <VerificationInbox address={successConfirmation} />;
 
   return (
     <div className="min-h-dvh w-full bg-[#E4EAE0] flex justify-center overflow-x-hidden">
@@ -114,29 +117,7 @@ export function SignupForm() {
             </span>
           </div>
 
-          {successConfirmation ? (
-            /* Success confirmation when Supabase requires email verification */
-            <div className="py-6 space-y-4 animate-slideUp text-center">
-              <div className="w-14 h-14 rounded-3xl bg-[#191B19] text-[#DFFF52] flex items-center justify-center mx-auto shadow-pw-card">
-                <CheckCircle2 className="w-7 h-7" />
-              </div>
-              <h2 className="text-xl font-bold tracking-tight text-[#191B19]">
-                Verify your email
-              </h2>
-              <p className="text-xs text-[#777F77] leading-relaxed max-w-[320px] mx-auto">
-                {successConfirmation}
-              </p>
-              <div className="pt-4">
-                <Link
-                  href="/login"
-                  className="w-full h-11 rounded-full bg-[#191B19] text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-pw-elevated hover:bg-[#202320]"
-                >
-                  Return to Sign In
-                </Link>
-              </div>
-            </div>
-          ) : (
-            <>
+          <>
               {/* Heading */}
               <div className="pt-2">
                 <h1 className="text-2xl font-bold tracking-tight text-[#191B19]">
@@ -381,8 +362,7 @@ export function SignupForm() {
                   )}
                 </button>
               </form>
-            </>
-          )}
+          </>
         </div>
 
         {/* Footer */}
