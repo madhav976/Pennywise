@@ -1,5 +1,7 @@
 'use client';
 
+import { useDesktop } from '@/components/desktop/viewport';
+
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -248,6 +250,8 @@ export function AiChatScreen() {
   const [renameDraft, setRenameDraft] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
+  const desktop = useDesktop();
+  const dock = (node: React.ReactElement, target: HTMLElement) => desktop ? node : createPortal(node, target);
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(() =>
     typeof document !== 'undefined' ? document.body : null
   );
@@ -587,7 +591,7 @@ export function AiChatScreen() {
         createPortal(
           <AnimatePresence>
             {isSidebarOpen && (
-              <div className="fixed inset-0 z-50 flex justify-center pointer-events-none">
+              <div className="chat-history-overlay fixed inset-0 z-50 flex justify-center pointer-events-none">
             <div className="relative w-full max-w-[430px] h-full flex pointer-events-auto overflow-hidden">
               {/* Click-away Backdrop */}
               <m.div
@@ -871,14 +875,14 @@ export function AiChatScreen() {
 
       {/* Sticky Top Header (portaled to document.body outside .animate-pageEnter & overflow-x-hidden so it stays pinned during scroll) */}
       {portalTarget &&
-        createPortal(
+        dock(
           <header
             style={
               isKeyboardOpen && visualViewportTop > 0
                 ? { top: `${visualViewportTop}px` }
                 : undefined
             }
-            className={`fixed top-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-30 px-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-3 bg-[#F5F7F3]/95 backdrop-blur-md border-b border-[#E7EBE5] transition-shadow ${
+            className={`chat-header fixed top-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-30 px-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-3 bg-[#F5F7F3]/95 backdrop-blur-md border-b border-[#E7EBE5] transition-shadow ${
               isHeaderScrolled
                 ? 'shadow-[0_6px_18px_-12px_rgba(25,27,25,0.22)]'
                 : ''
@@ -948,7 +952,7 @@ export function AiChatScreen() {
         )}
 
       {/* Main Chat Container with top clearance for pinned header & generous bottom clearance for composer */}
-      <div className="flex flex-col pt-[3.85rem] pb-24">
+      <div className="chat-thread flex flex-col pt-[3.85rem] pb-24">
 
         {/* Missing Gemini Key Setup Prompt */}
         {geminiByokStatus === 'not_configured' && (
@@ -1203,8 +1207,8 @@ export function AiChatScreen() {
           - Keyboard closed: sits cleanly right above BottomNavigation and follows page scroll.
           - Keyboard open: BottomNavigation hides and composer docks flush right above the virtual keyboard. */}
       {portalTarget &&
-        createPortal(
-          <div
+        dock(
+          <div data-chat-composer=""
             style={isKeyboardOpen ? { top: `${visualBottomPx}px` } : undefined}
             className={
               isKeyboardOpen

@@ -368,7 +368,7 @@ export function RecurringSubscriptionsScreen() {
   return (
     <div className="space-y-4">
       {/* Page Header */}
-      <header className="flex items-start justify-between gap-3">
+      <header className="workspace-heading flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-[#191B19] tracking-tight">
             Recurring & Subscriptions
@@ -388,7 +388,7 @@ export function RecurringSubscriptionsScreen() {
       </header>
 
       {/* Commitment Summary Hero Card */}
-      <section className="rounded-[28px] bg-[#191B19] text-white p-5 shadow-pw-elevated space-y-4">
+      <section className="bill-summary rounded-[28px] bg-[#191B19] text-white p-5 shadow-pw-elevated space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[11px] font-medium text-white/65">
@@ -451,7 +451,7 @@ export function RecurringSubscriptionsScreen() {
       </section>
 
       {/* Filter Pills */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+      <div className="bill-filter flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
         {filterTabs.map((tab) => {
           const active = filter === tab.id;
           return (
@@ -551,7 +551,7 @@ export function RecurringSubscriptionsScreen() {
         </section>
       ) : (
         /* Schedule List */
-        <div className="space-y-3">
+        <div className="portfolio-grid space-y-3">
           {filteredSchedules.map(({ schedule, display, occurrences, account }) => {
             const catMeta = getCategoryMeta(schedule.category);
             const isBusy = busyScheduleId === schedule.id;

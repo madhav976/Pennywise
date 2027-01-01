@@ -1,5 +1,8 @@
 'use client';
 
+import { TransferOption } from '@/components/desktop/transfer-option';
+import { useDesktop } from '@/components/desktop/viewport';
+
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { usePennywise } from '@/context/pennywise-context';
 import {
@@ -56,6 +59,7 @@ import {
 } from 'lucide-react';
 
 export function AddExpenseSheet() {
+  const desktop = useDesktop();
   const {
     user,
     accounts,
@@ -640,6 +644,44 @@ export function AddExpenseSheet() {
     }
   }
 
+  function requestClose() {
+    if (desktop) {
+      if (isSaving) return;
+      if (isReceiptImageExpanded) {
+        setIsReceiptImageExpanded(false);
+        return;
+      }
+      if ((title || amount || notes || extraction) && !window.confirm('Discard this unsaved transaction?')) return;
+    }
+    handleClose();
+  }
+
+  const saveButton = (
+    <button
+      type="submit"
+      form={desktop ? "pw-record" : undefined}
+      disabled={isSaving || accounts.length === 0}
+      className="w-full py-4 rounded-full bg-[#191B19] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-pw-elevated active:scale-[0.99] transition-all disabled:opacity-50"
+    >
+      {isSaving ? (
+        <PwSpinner className="w-4 h-4 text-[#DFFF52]" />
+      ) : (
+        <Check className="w-4 h-4 text-[#DFFF52]" />
+      )}
+      <span>
+        {isSaving
+          ? txType === 'income'
+            ? 'Saving Income...'
+            : 'Saving Expense...'
+          : extraction
+          ? 'Confirm & Save Expense'
+          : txType === 'expense'
+          ? 'Save Expense'
+          : 'Save Income'}
+      </span>
+    </button>
+  );
+
   // Determine modal title
   const sheetTitle =
     activeAddMode === 'chooser'
@@ -675,7 +717,13 @@ export function AddExpenseSheet() {
       />
       <MobileBottomSheet
         isOpen={isAddExpenseSheetOpen}
-        onClose={handleClose}
+        onClose={requestClose}
+        footer={desktop && (activeAddMode === 'manual' || extraction) && !isReceiptImageExpanded && (
+          <div className="record-actions">
+            <button type="button" onClick={requestClose} disabled={isSaving}>Cancel</button>
+            {saveButton}
+          </div>
+        )}
         title={sheetTitle}
         subtitle={sheetSubtitle}
         maxHeight={activeAddMode === 'scan' ? 'max-h-[92dvh]' : 'max-h-[88dvh]'}
@@ -781,12 +829,13 @@ export function AddExpenseSheet() {
               <ChevronRight className="w-4 h-4" />
             </span>
           </button>
+          {desktop && <TransferOption onClose={handleClose}/>}
         </div>
       )}
 
       {/* STEP 2A: LIVE CAMERA ACTIVATION & RECEIPT UPLOAD */}
       {activeAddMode === 'scan' && !extraction && (
-        <div className="space-y-4 animate-viewEnter">
+        <div className="scan-panel space-y-4 animate-viewEnter">
           {/* Hidden file inputs for Fallback Native Camera and Device Upload */}
           <input
             ref={cameraInputRef}
@@ -1187,7 +1236,7 @@ export function AddExpenseSheet() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (cameraError) {
+                    if (cameraError && !desktop) {
                       cameraInputRef.current?.click();
                     } else {
                       startCameraStream(cameraFacingMode);
@@ -1199,7 +1248,7 @@ export function AddExpenseSheet() {
                     <Camera className="w-5 h-5" />
                   </div>
                   <div>
-                    <p className="text-xs font-semibold">Mobile Camera</p>
+                    <p className="text-xs font-semibold">{desktop ? 'Use camera' : 'Mobile Camera'}</p>
                     <p className="text-[10px] text-white/70 mt-0.5">
                       Snap physical receipt
                     </p>
@@ -1263,7 +1312,7 @@ export function AddExpenseSheet() {
 
       {/* STEP 2B & STEP 3: RECEIPT REVIEW SCREEN OR MANUAL ENTRY FORM */}
       {(activeAddMode === 'manual' || Boolean(extraction)) && (
-        <form onSubmit={handleSubmitTransaction} className="space-y-4 animate-viewEnter">
+        <form id={desktop ? "pw-record" : undefined} onSubmit={handleSubmitTransaction} className="record-form space-y-4 animate-viewEnter">
           {/* Expanded Receipt Image Lightbox Modal */}
           {isReceiptImageExpanded && previewImageUrl && (
             <div className="fixed inset-0 z-[120] bg-black/85 flex flex-col items-center justify-center p-4 animate-fadeIn">
@@ -1287,7 +1336,7 @@ export function AddExpenseSheet() {
 
           {/* Receipt Extraction Top Section */}
           {extraction && (
-            <div className="space-y-3">
+            <div className="record-preview space-y-3">
               {/* Receipt Image Thumbnail Banner */}
               {previewImageUrl && (
                 <div className="bg-white rounded-[24px] p-3 border border-[#E7EBE5] flex items-center justify-between gap-3 shadow-pw-card">
@@ -1435,7 +1484,7 @@ export function AddExpenseSheet() {
           )}
 
           {/* Mandatory Account Selection */}
-          <div className="bg-white rounded-[24px] p-4 border border-[#E7EBE5] space-y-2.5">
+          <div className="record-account bg-white rounded-[24px] p-4 border border-[#E7EBE5] space-y-2.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-[#191B19]">
                 Select Account <span className="text-[#E5484D]">*</span>
@@ -1528,7 +1577,7 @@ export function AddExpenseSheet() {
           </div>
 
           {/* Core Expense Fields */}
-          <div className="bg-white rounded-[24px] p-4 border border-[#E7EBE5] space-y-3.5">
+          <div className="record-details bg-white rounded-[24px] p-4 border border-[#E7EBE5] space-y-3.5">
             <div>
               <label className="block text-[11px] font-medium text-[#777F77] mb-1">
                 {extraction
@@ -1541,7 +1590,7 @@ export function AddExpenseSheet() {
               <input
                 type="text"
                 required
-                value={title}
+                aria-label="Description" value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder={
                   txType === 'expense'
@@ -1562,7 +1611,7 @@ export function AddExpenseSheet() {
                   required
                   min="0.01"
                   step="0.01"
-                  value={amount}
+                  aria-label="Amount" value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   placeholder="0.00"
                   className="w-full px-3.5 py-2.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-sm font-semibold text-[#191B19] focus:outline-none focus:border-[#191B19]"
@@ -1576,7 +1625,7 @@ export function AddExpenseSheet() {
                 <input
                   type="date"
                   required
-                  value={txDate}
+                  aria-label="Transaction date" value={txDate}
                   onChange={(e) => setTxDate(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs font-medium text-[#191B19] focus:outline-none focus:border-[#191B19]"
                 />
@@ -1717,7 +1766,7 @@ export function AddExpenseSheet() {
           )}
 
           {/* Category Selector */}
-          <div className="bg-white rounded-[24px] p-4 border border-[#E7EBE5] space-y-2.5">
+          <div className="record-category bg-white rounded-[24px] p-4 border border-[#E7EBE5] space-y-2.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-[#191B19]">
                 {extraction
@@ -1775,42 +1824,20 @@ export function AddExpenseSheet() {
           </div>
 
           {/* Optional Notes */}
-          <div className="bg-white rounded-[24px] p-4 border border-[#E7EBE5]">
+          <div className="record-notes bg-white rounded-[24px] p-4 border border-[#E7EBE5]">
             <label className="block text-[11px] font-medium text-[#777F77] mb-1">
               Notes (Optional)
             </label>
             <input
               type="text"
-              value={notes}
+              aria-label="Notes" value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Add any context or comments..."
               className="w-full px-3.5 py-2.5 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs text-[#191B19] focus:outline-none focus:border-[#191B19]"
             />
           </div>
 
-          {/* Prominent Action Button: Confirm & Save Expense / Save Income */}
-          <button
-            type="submit"
-            disabled={isSaving || accounts.length === 0}
-            className="w-full py-4 rounded-full bg-[#191B19] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-pw-elevated active:scale-[0.99] transition-all disabled:opacity-50"
-          >
-            {isSaving ? (
-              <PwSpinner className="w-4 h-4 text-[#DFFF52]" />
-            ) : (
-              <Check className="w-4 h-4 text-[#DFFF52]" />
-            )}
-            <span>
-              {isSaving
-                ? txType === 'income'
-                  ? 'Saving Income...'
-                  : 'Saving Expense...'
-                : extraction
-                ? 'Confirm & Save Expense'
-                : txType === 'expense'
-                ? 'Save Expense'
-                : 'Save Income'}
-            </span>
-          </button>
+          {!desktop && saveButton}
         </form>
       )}
       </MobileBottomSheet>

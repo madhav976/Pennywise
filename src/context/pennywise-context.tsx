@@ -486,18 +486,28 @@ function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Synchronize page navigation and modal states with browser back/forward history
   const setActiveTab = useCallback((nextTab: NavTab) => {
-    setActiveTabState((prevTab) => {
-      if (prevTab !== nextTab && typeof window !== 'undefined') {
-        try {
-          window.history.pushState(
-            { pwTab: nextTab, pwAddSheet: false, pwAddMode: null },
-            '',
-            `#${nextTab}`
-          );
-        } catch {
-          // Ignore history push errors in restricted environments
-        }
+    function pushTab() {
+      try {
+        window.history.pushState(
+          { pwTab: nextTab, pwAddSheet: false, pwAddMode: null },
+          '',
+          `#${nextTab}`
+        );
+      } catch {
+        // Ignore history push errors in restricted environments
       }
+    }
+    // Next's history integration can update its router. Handle desktop
+    // navigation in the event handler, outside React's state updater.
+    if (typeof window !== 'undefined' && document.documentElement.hasAttribute('data-pw-web')
+        && window.matchMedia('(min-width: 768px)').matches) {
+      if (window.history.state?.pwTab !== nextTab) pushTab();
+      setActiveTabState(nextTab);
+      return;
+    }
+
+    setActiveTabState((prevTab) => {
+      if (prevTab !== nextTab && typeof window !== 'undefined') pushTab();
       return nextTab;
     });
   }, []);

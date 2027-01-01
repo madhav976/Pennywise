@@ -1,5 +1,7 @@
 'use client';
 
+import { useDesktop } from '@/components/desktop/viewport';
+
 import React, { useEffect, useMemo, useState } from 'react';
 import { usePennywise } from '@/context/pennywise-context';
 import {
@@ -31,7 +33,10 @@ import {
   X,
 } from 'lucide-react';
 
-type ChronologicalHistoryItem =
+import dynamic from 'next/dynamic';
+const History = dynamic(() => import('@/components/desktop/history').then(m => m.History));
+
+export type ChronologicalHistoryItem =
   | {
       kind: 'transaction';
       id: string;
@@ -52,6 +57,7 @@ type ChronologicalHistoryItem =
     };
 
 export function TransactionsScreen() {
+  const desktop = useDesktop();
   const {
     user,
     isDataLoading,
@@ -250,7 +256,7 @@ export function TransactionsScreen() {
   return (
     <div className="space-y-4 pb-10">
       {/* Editorial Top Header */}
-      <div className="flex items-center justify-between pt-1">
+      <div className="activity-header flex items-center justify-between pt-1">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-2xl bg-[#DFFF52] text-[#191B19] flex items-center justify-center shrink-0 shadow-xs">
             <Sparkles className="w-5 h-5" />
@@ -276,7 +282,7 @@ export function TransactionsScreen() {
       </div>
 
       {/* Month Selector Bar + Sub-view Switcher */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="activity-toggle flex items-center justify-between gap-2">
         <div className="inline-flex items-center gap-1 bg-white rounded-full p-1 border border-[#E7EBE5] shadow-pw-card">
           <button
             type="button"
@@ -327,7 +333,7 @@ export function TransactionsScreen() {
       </div>
 
       {/* Monthly Overview Metrics Strip (Always visible) */}
-      <div className="grid grid-cols-3 gap-2.5">
+      <div className="activity-totals grid grid-cols-3 gap-2.5">
         <div className="bg-[#EBF0E9] rounded-[22px] p-3 border border-[#E7EBE5]">
           <span className="text-[10px] font-medium text-[#777F77] block">
             Month Spend
@@ -363,7 +369,7 @@ export function TransactionsScreen() {
       </div>
 
       {subTab === 'analytics' ? (
-        <div key="analytics" className="space-y-4 animate-viewEnter">
+        <div key="analytics" className="activity-charts space-y-4 animate-viewEnter">
           {isDataLoading ? (
             <>
               <ChartCardSkeleton heightClass="h-44" />
@@ -407,11 +413,11 @@ export function TransactionsScreen() {
       ) : (
         <div key="history" className="space-y-3.5 animate-viewEnter">
           {/* E. Mobile-Friendly Filtering (Month, Category, Account, Search) */}
-          <div className="bg-white rounded-[24px] p-3.5 border border-[#E7EBE5] shadow-pw-card space-y-2.5">
+          <div className="activity-filters bg-white rounded-[24px] p-3.5 border border-[#E7EBE5] shadow-pw-card space-y-2.5">
             {/* Search input */}
             <div className="relative">
               <Search className="w-4 h-4 text-[#777F77] absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
+              <input aria-label="Search transactions"
                 type="text"
                 value={transactionFilters.search}
                 onChange={(e) =>
@@ -592,6 +598,9 @@ export function TransactionsScreen() {
                 )
               )}
             </div>
+          ) : desktop ? (
+            <History key={JSON.stringify(transactionFilters)} items={filteredHistoryItems}
+              onTransaction={setSelectedTx} onTransfer={setSelectedTransfer}/>
           ) : (
             <div className="space-y-2.5">
               {filteredHistoryItems.map((item) => {

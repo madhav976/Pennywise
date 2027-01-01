@@ -204,7 +204,7 @@ export function ProfileSettingsSheet() {
         </button>
       }
     >
-      <div className="space-y-4">
+      <div className="preference-grid space-y-4">
         {/* User Profile Header Card */}
         <div className="bg-white rounded-[24px] p-5 border border-[#E7EBE5] shadow-xs">
           <div className="flex items-center gap-4">
@@ -277,7 +277,7 @@ export function ProfileSettingsSheet() {
         </div>
 
         {/* AI & Integrations -> Gemini OCR (BYOK) */}
-        <div
+        <div data-integration=""
           id="settings-gemini-ocr"
           className="bg-white rounded-[24px] p-5 border border-[#E7EBE5] shadow-xs space-y-3.5"
         >

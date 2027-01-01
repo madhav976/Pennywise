@@ -1,5 +1,7 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { useDesktop } from '@/components/desktop/viewport';
 import React, { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { usePennywise } from '@/context/pennywise-context';
@@ -24,11 +26,17 @@ import {
   Sparkles,
 } from 'lucide-react';
 
+const Sidebar = dynamic(() => import('@/components/desktop/navigation').then(m => m.Sidebar));
+const Toolbar = dynamic(() => import('@/components/desktop/navigation').then(m => m.Toolbar));
+const Overview = dynamic(() => import('@/components/desktop/overview').then(m => m.Overview));
+
 export function MobileAppShell() {
+  const desktop = useDesktop();
   const router = useRouter();
   const {
     user,
     isAuthLoading,
+    accounts,
     activeTab,
     setActiveTab,
     isAddExpenseSheetOpen,
@@ -45,7 +53,7 @@ export function MobileAppShell() {
 
   if (isAuthLoading) {
     return (
-      <div className="min-h-dvh w-full bg-[#E4EAE0] flex justify-center items-center">
+      <div className="pw-opening min-h-dvh w-full bg-[#E4EAE0] flex justify-center items-center">
         <div className="w-full max-w-[430px] min-h-dvh bg-[#F5F7F3] flex flex-col items-center justify-center p-6 shadow-pw-elevated animate-fadeIn">
           <div className="w-12 h-12 rounded-2xl bg-[#191B19] flex items-center justify-center text-[#DFFF52] shadow-xs mb-4 animate-pulse">
             <Sparkles className="w-6 h-6" />
@@ -62,9 +70,10 @@ export function MobileAppShell() {
   }
 
   return (
-    <div className="min-h-dvh w-full bg-[#F5F7F3] min-[431px]:bg-[#E4EAE0] flex justify-center overflow-x-hidden">
-      {/* Centered Mobile-Only Viewport Frame (360px - 430px target) */}
-      <div className="w-full max-w-[430px] min-h-dvh bg-[#F5F7F3] relative flex flex-col shadow-pw-elevated overflow-x-hidden">
+    <div className={desktop ? 'desk' : 'min-h-dvh w-full bg-[#F5F7F3] min-[431px]:bg-[#E4EAE0] flex justify-center overflow-x-hidden'}>
+      {desktop && <Sidebar />}
+      <div className={desktop ? 'desk-work' : 'w-full max-w-[430px] min-h-dvh bg-[#F5F7F3] relative flex flex-col shadow-pw-elevated overflow-x-hidden'}>
+        {desktop && <Toolbar />}
         {/* Toast Notification Stack */}
         {toasts.length > 0 && (
           <div className="fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] left-1/2 -translate-x-1/2 z-50 w-full max-w-[400px] px-4 space-y-2 pointer-events-none">
@@ -103,9 +112,9 @@ export function MobileAppShell() {
         )}
 
         {/* Main Scrollable Screen Content with Page-to-Page Transition */}
-        <main className="flex-1 px-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] overflow-x-hidden">
-          <div key={activeTab} className="animate-pageEnter">
-            {activeTab === 'home' && <HomeScreen />}
+        <main className={desktop ? 'desk-page' : 'flex-1 px-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] overflow-x-hidden'}>
+          <div key={activeTab} data-page={activeTab} className="animate-pageEnter">
+            {activeTab === 'home' && (desktop && accounts.length > 0 ? <Overview /> : <HomeScreen />)}
             {activeTab === 'transactions' && <TransactionsScreen />}
             {activeTab === 'ai-chat' && <AiChatScreen />}
             {activeTab === 'accounts' && <AccountsScreen />}
@@ -116,12 +125,12 @@ export function MobileAppShell() {
         </main>
 
         {/* Fixed Bottom Navigation Bar with Expandable More Menu */}
-        <BottomNavigation
+        {!desktop && <BottomNavigation
           activeTab={activeTab}
           isAddSheetOpen={isAddExpenseSheetOpen}
           onSelectTab={setActiveTab}
           onOpenAdd={() => openAddFlow('chooser')}
-        />
+        />}
 
         {/* Central Add Expense / Scan Receipt Action Sheet */}
         <AddExpenseSheet />

@@ -298,7 +298,7 @@ export function GoalsScreen() {
   return (
     <div className="space-y-4 pb-10">
       {/* Editorial Top Header */}
-      <div className="flex items-center justify-between pt-1">
+      <div className="workspace-heading flex items-center justify-between pt-1">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-2xl bg-[#DFFF52] text-[#191B19] flex items-center justify-center shrink-0 shadow-xs">
             <Target className="w-5 h-5" />
@@ -324,7 +324,7 @@ export function GoalsScreen() {
       </div>
 
       {/* Overall Goals Hero Card (Styled after Reference Image "Operations" / "Data Transfer" cards) */}
-      <div className="bg-[#EBF0E9] rounded-[28px] p-5 border border-[#E7EBE5] space-y-4">
+      <div className="goal-summary bg-[#EBF0E9] rounded-[28px] p-5 border border-[#E7EBE5] space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-2xl bg-white border border-[#E7EBE5] flex items-center justify-center text-[#191B19]">
@@ -373,7 +373,7 @@ export function GoalsScreen() {
           </button>
         </div>
       ) : (
-        <div className="space-y-3.5">
+        <div className="portfolio-grid space-y-3.5">
           {goals.map((goal, idx) => {
             const metrics = calculateGoalMetrics(goal);
             const rule = recurringRules.find((r) => r.goalId === goal.id);

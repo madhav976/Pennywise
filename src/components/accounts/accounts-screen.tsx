@@ -258,7 +258,7 @@ export function AccountsScreen() {
   return (
     <div className="space-y-4 pb-10">
       {/* Editorial Top Header */}
-      <div className="flex items-center justify-between pt-1">
+      <div className="workspace-heading flex items-center justify-between pt-1">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-2xl bg-[#DFFF52] text-[#191B19] flex items-center justify-center shrink-0 shadow-xs">
             <Landmark className="w-5 h-5" />
@@ -284,7 +284,7 @@ export function AccountsScreen() {
       </div>
 
       {/* Combined Balance Hero Card */}
-      <div className="bg-[#202320] text-white rounded-[28px] p-5 shadow-pw-elevated space-y-4">
+      <div className="account-summary bg-[#202320] text-white rounded-[28px] p-5 shadow-pw-elevated space-y-4">
         <div className="flex items-center justify-between">
           <span className="text-xs font-medium text-white/70">
             Combined Available Balance
@@ -385,7 +385,7 @@ export function AccountsScreen() {
           </div>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="portfolio-grid space-y-3">
           {accounts.map((acc) => {
             const typeMeta =
               ACCOUNT_TYPE_METADATA[acc.accountType] ||

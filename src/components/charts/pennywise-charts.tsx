@@ -262,7 +262,7 @@ export function MonthlySpendingAreaChart({
             <AreaChart
               key={viewMode}
               aspectRatio={isNarrow ? '1.75 / 1' : '1.85 / 1'}
-              className="min-h-[176px]"
+              className="spending-plot min-h-[176px]"
               margin={{ top: 14, right: 16, bottom: 28, left: 16 }}
               data={chartData}
               onSelectionChange={setSelection}
@@ -492,7 +492,7 @@ export function PreviousMonthComparisonChart({
         <div className="rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] px-2 pt-2.5 pb-1.5 overflow-hidden">
           <AreaChart
             aspectRatio={isNarrow ? '1.75 / 1' : '1.85 / 1'}
-            className="min-h-[176px]"
+            className="spending-plot min-h-[176px]"
             margin={{ top: 14, right: 16, bottom: 28, left: 16 }}
             data={chartData}
           >
@@ -773,7 +773,7 @@ export function CategoryDonutChart({
   const LegendItemComponent = LegendItem;
 
   return (
-    <div className="bg-white rounded-[28px] p-4 border border-[#E7EBE5] shadow-pw-card overflow-hidden">
+    <div className="category-analytics bg-white rounded-[28px] p-4 border border-[#E7EBE5] shadow-pw-card overflow-hidden">
       {/* Card Header */}
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -833,7 +833,7 @@ export function CategoryDonutChart({
           </div>
         </div>
       ) : (
-        <div className="space-y-3.5">
+        <div className="category-body space-y-3.5">
           {/* Centered Bklit Pie Chart */}
           {pieData.length > 0 && (
             <div className="flex items-center justify-center py-2 rounded-2xl bg-[#F5F7F3]/70 border border-[#E7EBE5]/80">
@@ -904,7 +904,7 @@ export function CategoryDonutChart({
             hoveredIndex={hoveredIndex}
             items={legendItems}
             onHoverChange={setHoveredIndex}
-            className={`w-full space-y-1.5 ${
+            className={`category-legend w-full space-y-1.5 ${
               isExpanded
                 ? 'max-h-[248px] overflow-y-auto overscroll-contain pr-1'
                 : ''

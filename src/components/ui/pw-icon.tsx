@@ -1,5 +1,7 @@
 'use client';
 
+import { useDesktop } from '@/components/desktop/viewport';
+
 import React from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -339,6 +341,32 @@ export function MobileBottomSheet({
   const [mounted, setMounted] = React.useState(false);
   const scrollContainerRef = React.useRef<HTMLDivElement>(null);
   const modalId = React.useId();
+  const desktop = useDesktop();
+  const panelRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    const panel = panelRef.current;
+    if (!desktop || !mounted || !isOpen || !panel) return;
+    const trigger = document.activeElement;
+    const controls = () => Array.from(panel.querySelectorAll<HTMLElement>(
+      'a[href],button,input,select,textarea,[tabindex]'
+    )).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length);
+    controls()[0]?.focus({preventScroll:true});
+    function cycle(event: KeyboardEvent) {
+      if (event.key !== 'Tab' || !isTopModal(modalId)) return;
+      const list = controls();
+      const first = list[0], last = list[list.length - 1];
+      if (!panel?.contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    }
+    document.addEventListener('keydown', cycle);
+    return () => {
+      document.removeEventListener('keydown', cycle);
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({preventScroll:true});
+    };
+  }, [desktop, mounted, isOpen, modalId]);
   const onCloseRef = React.useRef(onClose);
 
   const handleContentFocusCapture = React.useCallback(
@@ -407,12 +435,19 @@ export function MobileBottomSheet({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex flex-col justify-end items-center pt-[max(0.75rem,env(safe-area-inset-top,0px))] bg-[#191B19]/60 backdrop-blur-[4px] animate-fadeIn overscroll-contain"
+      className="pw-layer fixed inset-0 z-[100] flex flex-col justify-end items-center pt-[max(0.75rem,env(safe-area-inset-top,0px))] bg-[#191B19]/60 backdrop-blur-[4px] animate-fadeIn overscroll-contain"
       style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
-      onClick={onClose}
+      onClick={event => {
+        if (desktop) event.stopPropagation();
+        onClose();
+      }}
     >
       <div
-        className={`w-full max-w-[430px] sm:max-w-[460px] mx-auto bg-[#F5F7F3] rounded-t-[32px] sm:rounded-t-[36px] border-t border-[#E7EBE5] shadow-2xl flex flex-col min-h-0 overflow-hidden animate-sheetSlideUp max-h-[88vh] max-h-[calc(100dvh-env(safe-area-inset-top,0px)-0.75rem)] ${maxHeight} ${
+        ref={panelRef}
+          role={desktop ? "dialog" : undefined}
+          aria-modal={desktop || undefined}
+          aria-label={desktop ? title : undefined}
+          className={`pw-sheet w-full max-w-[430px] sm:max-w-[460px] mx-auto bg-[#F5F7F3] rounded-t-[32px] sm:rounded-t-[36px] border-t border-[#E7EBE5] shadow-2xl flex flex-col min-h-0 overflow-hidden animate-sheetSlideUp max-h-[88vh] max-h-[calc(100dvh-env(safe-area-inset-top,0px)-0.75rem)] ${maxHeight} ${
           className || ''
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -448,7 +483,7 @@ export function MobileBottomSheet({
         <div
           ref={scrollContainerRef}
           onFocusCapture={handleContentFocusCapture}
-          className={`px-4 sm:px-6 py-4 overflow-y-auto overscroll-contain touch-pan-y space-y-4 flex-1 min-h-0 ${
+          className={`pw-sheet-body px-4 sm:px-6 py-4 overflow-y-auto overscroll-contain touch-pan-y space-y-4 flex-1 min-h-0 ${
             hideScrollbar ? 'hide-scrollbar' : ''
           } ${footer ? 'pb-6 sm:pb-7' : 'pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))]'}`}
         >

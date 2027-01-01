@@ -1,6 +1,9 @@
 import type { Metadata, Viewport } from 'next';
 import { Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
+import '@/components/site/site.css';
+import '@/components/desktop/desktop.css';
+import { BrowserFrame } from '@/components/desktop/viewport';
 import { PennywiseProvider } from '@/context/pennywise-context';
 
 const plusJakarta = Plus_Jakarta_Sans({
@@ -29,10 +32,13 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const native = process.env.CAPACITOR_BUILD === 'true';
   return (
-    <html lang="en" className={plusJakarta.variable}>
+    <html lang="en" data-pw-web={native ? undefined : 'true'} className={plusJakarta.variable}>
       <body className="font-sans antialiased selection:bg-[#DFFF52] selection:text-[#191B19]">
-        <PennywiseProvider nativeBuild={process.env.CAPACITOR_BUILD === 'true'}>{children}</PennywiseProvider>
+        <PennywiseProvider nativeBuild={native}>
+          {native ? children : <BrowserFrame>{children}</BrowserFrame>}
+        </PennywiseProvider>
       </body>
     </html>
   );

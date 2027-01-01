@@ -1,5 +1,7 @@
 'use client';
 
+import { useDesktop } from '@/components/desktop/viewport';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimatePresence,
@@ -108,6 +110,7 @@ function getStatusBadgeClass(item: FinancialCalendarItem): string {
 }
 
 export function FinancialCalendarScreen() {
+  const desktop = useDesktop();
   const {
     user,
     accounts,
@@ -553,9 +556,9 @@ export function FinancialCalendarScreen() {
 
   return (
     <LazyMotion features={domAnimation}>
-      <div className="space-y-3.5 pb-2">
+      <div className="calendar-layout space-y-3.5 pb-2">
         {/* Top Header */}
-        <header className="flex items-center justify-between gap-2">
+        <header className="workspace-heading flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -664,7 +667,7 @@ export function FinancialCalendarScreen() {
             className="touch-pan-y select-none"
           >
           <AnimatePresence mode="wait" initial={false}>
-            {isAgendaExpanded ? (
+            {!desktop && isAgendaExpanded ? (
               /* Expanded Agenda Mode: Compact 1-Week Strip (inspired by Reference Frame 2) */
               <m.div
                 key={`week-${viewYear}-${viewMonth}-${weekStrip[0]?.date}`}
@@ -774,7 +777,7 @@ export function FinancialCalendarScreen() {
                 </div>
 
                 {/* Date Grid */}
-                <div className="grid grid-cols-7 gap-y-1 text-center">
+                <div className="calendar-days grid grid-cols-7 gap-y-1 text-center">
                   {monthData.gridCells.map((cell) => {
                     const isSelected = cell.date === selectedDate;
                     const summary = monthData.daySummaries[cell.date];
@@ -791,7 +794,7 @@ export function FinancialCalendarScreen() {
                             : ''
                         }`}
                         aria-pressed={isSelected}
-                        className="relative py-1 flex flex-col items-center justify-center gap-0.5 rounded-2xl active:scale-95 transition-transform"
+                        className="calendar-day relative py-1 flex flex-col items-center justify-center gap-0.5 rounded-2xl active:scale-95 transition-transform"
                       >
                         <span className="relative w-8 h-8 flex items-center justify-center">
                           {isSelected && (
@@ -835,13 +838,14 @@ export function FinancialCalendarScreen() {
                             />
                           ))}
                         </span>
+                      {desktop && !!summary?.itemCount && <small>{summary.itemCount} {summary.itemCount === 1 ? 'item' : 'items'}</small>}
                       </button>
                     );
                   })}
                 </div>
 
                 {/* Compact Legend */}
-                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-2 border-t border-[#F0F3EE]">
+                <div className="calendar-legend flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-2 border-t border-[#F0F3EE]">
                   <span className="inline-flex items-center gap-1 text-[10px] text-[#777F77]">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#D65A5A]" />
                     Due / Spend
@@ -866,7 +870,7 @@ export function FinancialCalendarScreen() {
         </section>
 
         {/* Expandable / Collapsible Agenda Sheet Card */}
-        <section className="bg-white rounded-[28px] border border-[#E7EBE5] shadow-pw-elevated overflow-hidden">
+        <section className="day-agenda bg-white rounded-[28px] border border-[#E7EBE5] shadow-pw-elevated overflow-hidden">
           {/* Grab Handle + Expand/Collapse Control */}
           <div className="px-4 pt-2.5 pb-3 border-b border-[#F0F3EE] space-y-2.5">
             <button
