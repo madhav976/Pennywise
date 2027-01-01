@@ -8,7 +8,7 @@ const STAGING_DIR = path.join(ROOT_DIR, '.capacitor-build-staging');
 
 /**
  * Exact list of server-only Next.js files (Middleware, Server Actions, Auth Callback,
- * and all 15 API Route Handlers) that remain hosted on Vercel and are temporarily
+ * Android install page and API Route Handlers) that remain hosted on Vercel and are temporarily
  * renamed in-place (with a full backup in STAGING_DIR) during Next.js static export.
  *
  * Renaming individual files in-place avoids Windows NTFS EPERM directory lock errors
@@ -16,6 +16,7 @@ const STAGING_DIR = path.join(ROOT_DIR, '.capacitor-build-staging');
  */
 const SERVER_FILES_RELATIVE = [
   'src/middleware.ts',
+  'src/app/install/page.tsx',
   'src/app/actions/pennywise-actions.ts',
   'src/app/auth/callback/route.ts',
   'src/app/api/accounts/route.ts',
@@ -232,6 +233,8 @@ function main() {
       throw new Error(`Next.js static export build failed with exit code ${result.status}`);
     }
 
+    // Public downloads belong only on the website. Never package an APK inside its successor.
+    fs.rmSync(path.join(ROOT_DIR, 'out', 'downloads', 'PennyWise.apk'), { force: true });
     buildSucceeded = true;
   } finally {
     console.log('[build-capacitor] Restoring server-only files and verifying repository state...');

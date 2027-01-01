@@ -1,0 +1,62 @@
+name: Publish signed Android release
+on:
+  push:
+    branches: [main]
+    paths: ['public/downloads/PennyWise.apk', 'distribution/**', '.github/workflows/android-release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pennywise-android-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify Android application and signing identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=distribution/release.json
+          apk=public/downloads/PennyWise.apk
+          version=$(jq -er .version "$manifest")
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ $version == "$(jq -er .version package.json)" ]]
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          info=$("$tools/aapt" dump badging "$apk")
+          grep -Fq "package: name='com.pennywise.app' versionCode='$(jq -er .versionCode "$manifest")' versionName='$version'" <<< "$info"
+          if grep -q application-debuggable <<< "$info"; then exit 1; fi
+          signer=$("$tools/apksigner" verify --verbose --print-certs "$apk")
+          cert=3d0ccf672574db2f0b6a9be45f430cfe4f5c8de0d54a281c51cf8d7633201e99
+          grep -Fxq "Signer #1 certificate SHA-256 digest: $cert" <<< "$signer"
+          [[ $cert == "$(jq -er .certificate "$manifest")" ]]
+          [[ $(stat -c%s "$apk") == "$(jq -er .size "$manifest")" ]]
+          file="PennyWise-v$version.apk"
+          cp "$apk" "$file"
+          sha256sum "$file" > SHA256SUMS.txt
+          [[ $(cut -d' ' -f1 SHA256SUMS.txt) == "$(jq -er .sha256 "$manifest")" ]]
+          echo "PennyWise signing certificate SHA-256: $cert" > certificate.txt
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Publish without replacing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          file="PennyWise-$tag.apk"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release download "$tag" --pattern "$file" --dir "$RUNNER_TEMP"
+            cmp "$file" "$RUNNER_TEMP/$file"
+            exit 0
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --latest \
+            --title "PennyWise $tag for Android" \
+            --notes "Download the signed APK below. [Installation instructions and verification](https://pennywise-indol.vercel.app/install). Private test builds use a different signing key. Confirm your data is synced before switching." \
+            "$file" SHA256SUMS.txt certificate.txt

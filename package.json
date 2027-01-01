@@ -1,8 +1,8 @@
 {
   "name": "pennywise",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
-  "description": "Pennywise — AI-Powered Personal Expense Tracker (Mobile-Only Web Application)",
+  "description": "PennyWise - Personal finance for Android and the web",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -31,7 +31,7 @@
     "decimal.js": "^10.5.0",
     "lucide-react": "^1.66.0",
     "motion": "^14.9.0",
-    "next": "^15.1.7",
+    "next": "15.5.29",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "recharts": "^2.15.1",

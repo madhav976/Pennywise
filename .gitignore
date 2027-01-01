@@ -49,6 +49,8 @@ supabase/.temp/
 *.jks
 *.p12
 *.apk
+!/public/downloads/PennyWise.apk
+*.dpapi
 *.aab
 key.properties
 keystore.properties

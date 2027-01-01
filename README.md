@@ -7,14 +7,14 @@
   <a href="#a-month-in-pennywise">Features</a> &nbsp; · &nbsp;
   <a href="#run-locally">Run locally</a> &nbsp; · &nbsp;
   <a href="docs/RELEASE.md">Release guide</a> &nbsp; · &nbsp;
-  <a href="Pennywise%20Website/">Website</a>
+  <a href="https://pennywise-indol.vercel.app/">Website</a>
 </p>
 
 # PennyWise
 
 Track everyday purchases, check upcoming bills and see how much you’ve put aside. PennyWise runs on Android and the web. Manual tracking works without an AI key.
 
-> **Android preview** · The first signed public build is in preparation. Use [GitHub Releases](https://github.com/madhav976/Pennywise/releases) or the official PennyWise website once a build is published. Check the APK checksum and signing certificate before installing.
+> [**Install PennyWise for Android**](https://pennywise-indol.vercel.app/install) or [use PennyWise on the web](https://pennywise-indol.vercel.app/login). The install page includes the APK checksum and signing certificate.
 
 ## A month in PennyWise
 
@@ -32,7 +32,7 @@ PennyWise syncs financial records with Supabase. The app keeps a local copy for 
 
 **Gemini is optional.** Requests pass through the PennyWise backend with your own key. Scanning sends a receipt image. Chat sends your message, recent chat history and financial context, including balances and recent transactions. Check the data before sharing it.
 
-[Privacy policy](src/app/privacy/page.tsx) · [Policy text](src/lib/policies.json) · [Delete your profile](Pennywise%20Website/delete-account.html) · [Report a security issue](SECURITY.md)
+[Privacy policy](src/app/privacy/page.tsx) · [Policy text](src/lib/policies.json) · [Delete your profile](https://pennywise-indol.vercel.app/delete-account) · [Report a security issue](SECURITY.md)
 
 ## Run locally
 
@@ -73,7 +73,7 @@ Run the two build commands separately. The mobile export temporarily stages serv
 | [Web app](src/app) · [Components](src/components) | Next.js, React, TypeScript, Tailwind CSS |
 | [API](src/app/api) · [Database](supabase/migrations) | Next.js route handlers, Supabase Auth, PostgreSQL |
 | [Android](android) | Capacitor 8, Android SDK 36, JDK 21 |
-| [Download site](Pennywise%20Website) | Static HTML, CSS and JavaScript |
+| [Homepage](src/components/site) and [Android downloads](src/app/install) | Next.js on the same origin as the tracker |
 | [Tests](tests) | Vitest |
 
 </details>

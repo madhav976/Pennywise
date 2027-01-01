@@ -34,6 +34,8 @@ export function applyAndroidCorsHeaders(
 
 export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
+  // Public pages do not need a session or a database round trip.
+  if (pathname === '/' || pathname === '/install' || pathname === '/downloads/PennyWise.apk') return NextResponse.next();
   const isApiRoute = pathname.startsWith('/api/');
   const origin = request.headers.get('origin');
 
@@ -101,13 +103,6 @@ export async function updateSession(request: NextRequest) {
   if (isApiRoute) {
     applyAndroidCorsHeaders(supabaseResponse.headers, origin);
     return supabaseResponse;
-  }
-
-  // 3. Root page "/" redirection
-  if (pathname === '/') {
-    const url = request.nextUrl.clone();
-    url.pathname = user ? '/dashboard' : '/login';
-    return NextResponse.redirect(url);
   }
 
   // 4. Protected routes: /dashboard (and any nested routes)

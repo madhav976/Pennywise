@@ -430,7 +430,13 @@ function generateId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-export function PennywiseProvider({ children }: { children: React.ReactNode }) {
+export function PennywiseProvider({ children, nativeBuild = false }: { children: React.ReactNode; nativeBuild?: boolean }) {
+  const path = usePathname();
+  if (!nativeBuild && (path === '/' || path === '/install')) return <>{children}</>;
+  return <AppProvider>{children}</AppProvider>;
+}
+
+function AppProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [user, setUser] = useState<UserProfile | null>(null);

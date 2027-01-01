@@ -29,7 +29,7 @@ Set the environment values in [.env.example](../.env.example) on the Next.js hos
 
 ## Android
 
-Use JDK 21 and Android SDK 36 with Build Tools 36.0.0. Confirm the application ID before first publication. For updates, increase versionCode in android/app/build.gradle and keep versionName equal to package.json version. Use Android Studio's **Generate Signed Bundle / APK** to create or select a protected release key outside the repo. Back up the key and passwords privately. Decide how Play App Signing and direct APK installs will share a signing identity before shipping.
+Use JDK 21 and Android SDK 36 with Build Tools 36.0.0. Confirm the application ID before first publication. For updates, increase versionCode in android/app/build.gradle and keep versionName equal to package.json version. Keep the existing PennyWise production signing key outside the repo. Changing keys breaks in-place updates. Back up the key and passwords privately. Decide how Play App Signing and direct APK installs will share a signing identity before shipping.
 
 Set JAVA_HOME, ANDROID_HOME and the following environment variables in a trusted local session. Never paste credentials into chat or a tracked file.
 
@@ -45,10 +45,22 @@ Run `./scripts/release-android.ps1` from PowerShell. The script checks productio
 
 Test a clean install and signed upgrade on Android. Verify offline restart, logout, account switching, camera permission denial, manual input, cancelled AI consent, receipt quality, password reset and deletion. Use synthetic records. Do not ask users to disable Play Protect.
 
-## Publish the same APK twice
+## Back up the production key
 
-1. Create a draft GitHub release tagged vX.Y.Z from the tested commit. Attach all files in release/vX.Y.Z/github. Include version, changes, known issues, APK SHA-256 and the signing certificate fingerprint. Keep the AAB for Play Console.
-2. Deploy release/vX.Y.Z/website as a static site at the website root. The source folder alone is a pre-release page with downloads disabled. Configure HTTPS and correct APK content type. The staged site includes its own copy of the signed APK.
-3. Download from both channels, verify matching SHA-256 values and signatures with apksigner, and test the account deletion link. Publish only after these checks pass.
+The Windows signing folder contains PennyWise.p12 and password.dpapi. The latter requires the original Windows user profile. While that profile is available, create a portable PKCS12 backup on an encrypted offline drive. In a fresh PowerShell window with JDK 21, substitute your private paths and enter a new strong password at the keytool prompt. Save that password in a password manager.
 
-[Android signing guide](https://developer.android.com/studio/publish/app-signing) · [GitHub Releases](https://github.com/madhav976/Pennywise/releases)
+```powershell
+. .\scripts\load-signing.ps1 -Directory 'C:\private\PennyWiseSigning'
+& "$env:JAVA_HOME\bin\keytool.exe" -importkeystore -srckeystore $env:PENNYWISE_KEYSTORE -srcstorepass:env PENNYWISE_STORE_PASSWORD -srcalias pennywise -destkeystore 'X:\PennyWise-backup.p12' -deststoretype PKCS12
+& "$env:JAVA_HOME\bin\keytool.exe" -list -v -keystore 'X:\PennyWise-backup.p12' -alias pennywise
+```
+
+Verify that the backup shows a PrivateKeyEntry and that SHA-256 matches distribution/release.json (ignore colons and case). Close the shell. Never commit or upload the key, protected password or backup.
+
+## Publish to the website and GitHub
+
+1. The release script stages the verified APK in public/downloads/PennyWise.apk and writes distribution/release.json. Keep the local AAB and backups private. Confirm the version and SHA-256, run the web build and test the candidate on a device.
+2. Commit the APK and manifest together with the corresponding source. A push to main deploys the integrated website and triggers the Android release workflow. The runner checks the Android package ID, release flag, version, size, hash and signing certificate. It publishes a versioned APK, SHA256SUMS.txt and certificate.txt to GitHub Releases. Existing tags are never overwritten.
+3. Check [Install](https://pennywise-indol.vercel.app/install) and [GitHub Releases](https://github.com/madhav976/Pennywise/releases). Download both copies and verify that their hashes match the manifest. The old static site files are only redirects.
+
+[Android signing guide](https://developer.android.com/studio/publish/app-signing)

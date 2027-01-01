@@ -13,14 +13,12 @@ const plusJakarta = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: 'Pennywise — AI Personal Expense Tracker',
   description:
-    'Mobile-only AI-powered personal finance, receipt scanning, expense analytics, savings goals, and account management.',
+    'Track everyday spending, scan receipts and plan savings with PennyWise on Android and the web.',
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: 'cover',
   interactiveWidget: 'resizes-content',
   themeColor: '#F5F7F3',
@@ -34,7 +32,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={plusJakarta.variable}>
       <body className="font-sans antialiased selection:bg-[#DFFF52] selection:text-[#191B19]">
-        <PennywiseProvider>{children}</PennywiseProvider>
+        <PennywiseProvider nativeBuild={process.env.CAPACITOR_BUILD === 'true'}>{children}</PennywiseProvider>
       </body>
     </html>
   );
