@@ -6,10 +6,16 @@ Use a separate staging project first. For existing installations compare migrati
 
 1. Apply [the release migration](../supabase/migrations/20261229000001_release_security.sql) **before deploying the new API**. Login, signup, recovery and deletion fail closed if the limiter is missing. The migration also orders dependent deletes ahead of account cascades.
 2. Enable Confirm email in Email authentication. Configure production SMTP, Supabase Auth rate limits, Site URL and allowed redirects. Restrict production redirects to the hosted HTTPS app. Ensure the production and staging apps have separate projects.
-3. Use these links in the respective email templates. The server verifies the token hash and sets a web session. Test opening email on a different device from the Android app.
+3. Use these links in the respective email templates. Signup verification must show **Email verified!** without signing the browser in. Only recovery sets a browser session for the password update.
 
    - Confirm signup — `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=email`
    - Reset password — `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=recovery`
+
+   Test fresh links on a phone and a separate desktop browser. Check the following before release.
+
+   - On Android, **Open PennyWise App** should open sign-in. Only the device that initiated signup can prefill its pending email. No credentials should appear in the Android intent.
+   - On the website, **Sign in on Website** should take a signed-out visitor to login. An existing session for a different user must stay unchanged.
+   - Reopening a used link should offer sign-in and a new verification email. Check the 60-second resend countdown and confirm that password recovery still opens the reset form.
 
 4. Review older auto-confirmed users and disable the legacy shared demo identity if present. The code cannot retroactively establish ownership of previously confirmed addresses.
 5. Run the [isolation check](../supabase/tests/isolation.sql) with two staging accounts. Exercise signup, verification, password reset, transfers and account deletion with synthetic users. Confirm that deleting one profile with linked records leaves the other user's data intact.
