@@ -16,8 +16,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { usePennywise } from '@/context/pennywise-context';
-import { isCapacitorNative } from '@/lib/api-client';
-import { AiByokStatus } from '@/lib/ai-byok';
+import { defaultByokVault } from '@/lib/ai-byok';
 import { MobileBottomSheet, PwSpinner } from '@/components/ui/pw-icon';
 
 export function ProfileSettingsSheet() {
@@ -30,10 +29,7 @@ export function ProfileSettingsSheet() {
     signOut,
     isSigningOut,
     geminiByokStatus,
-    loadActiveByokKey,
-    saveByokKey,
-    testAndSaveByokKey,
-    removeByokKey,
+    manageGeminiKey,
   } = usePennywise();
 
   const currency = user?.currency || 'INR';
@@ -44,57 +40,48 @@ export function ProfileSettingsSheet() {
 
   // Gemini BYOK fields
   const [geminiKeyInput, setGeminiKeyInput] = useState('');
-  const [savedKeySnapshot, setSavedKeySnapshot] = useState('');
+  const [hasDeviceKey, setHasDeviceKey] = useState(false);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
-  const [isSavingKey, setIsSavingKey] = useState(false);
-  const [isTestingKey, setIsTestingKey] = useState(false);
-  const [isRemovingKey, setIsRemovingKey] = useState(false);
+  const [pending, setPending] = useState<'save' | 'test' | 'remove' | 'import' | null>(null);
   const [keyFeedback, setKeyFeedback] = useState<{
     type: 'success' | 'error' | 'info';
     message: string;
   } | null>(null);
 
-  const isNative = isCapacitorNative();
-
-  // Sync form fields whenever Settings opens or active user changes
   useEffect(() => {
-    if (!isSettingsOpen) {
-      setShowGeminiKey(false);
-      setKeyFeedback(null);
-      return;
-    }
-
     setProfileName(user?.fullName || '');
     setProfileCurrency(user?.currency || 'INR');
+  }, [isSettingsOpen, user?.id, user?.fullName, user?.currency]);
 
+  useEffect(() => {
+    setGeminiKeyInput('');
+    setShowGeminiKey(false);
+    setKeyFeedback(null);
+    setHasDeviceKey(false);
+    if (!isSettingsOpen || !user?.id) return;
+    const owner = user.id;
     let cancelled = false;
     void (async () => {
-      const storedKey = await loadActiveByokKey('gemini');
-      if (!cancelled) {
-        setGeminiKeyInput(storedKey || '');
-        setSavedKeySnapshot(storedKey || '');
-      }
+      const result = await manageGeminiKey('status');
+      if (cancelled || !result.ok || result.status !== 'not_configured') return;
+      const local = await defaultByokVault.loadRecord('gemini', owner);
+      if (!cancelled) setHasDeviceKey(Boolean(local?.apiKey));
     })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isSettingsOpen, user?.id, user?.fullName, user?.currency, loadActiveByokKey]);
+    return () => { cancelled = true; };
+  }, [isSettingsOpen, user?.id, manageGeminiKey]);
 
   const trimmedInput = geminiKeyInput.trim();
-  const hasUnsavedKeyEdit = trimmedInput !== savedKeySnapshot;
-
-  // Live visual status reflects unverified state immediately if user edits an already-verified key
-  const effectiveStatus: AiByokStatus = !trimmedInput && !savedKeySnapshot
-    ? 'not_configured'
-    : hasUnsavedKeyEdit
-    ? trimmedInput
-      ? 'configured'
-      : 'not_configured'
-    : geminiByokStatus;
+  const saved = geminiByokStatus === 'configured' || geminiByokStatus === 'verified';
+  const busy = !!pending || geminiByokStatus === 'loading' || geminiByokStatus === 'unavailable';
 
   const statusMeta = (() => {
-    switch (effectiveStatus) {
+    switch (geminiByokStatus) {
+      case 'loading':
+      case 'unavailable':
+        return {
+          label: geminiByokStatus === 'loading' ? 'Checking...' : 'Unavailable',
+          className: 'bg-[#F3F4F2] text-[#666E66] border border-[#E2E6E0]',
+        };
       case 'verified':
         return {
           label: 'Verified',
@@ -113,73 +100,41 @@ export function ProfileSettingsSheet() {
     }
   })();
 
-  const handleSaveGeminiKey = async () => {
-    if (isSavingKey || isTestingKey || isRemovingKey) return;
+  async function handleKey(action: 'save' | 'test' | 'remove' | 'import') {
+    if (busy || !user?.id) return;
+    if (action === 'remove' && !window.confirm('Remove your saved Gemini key from this PennyWise account on all devices? This does not revoke it at Google.')) return;
+    if (action === 'test' && !window.confirm(trimmedInput
+      ? 'Test this key with Google Gemini and save it to your PennyWise account if it works? This replaces any previous account key.'
+      : 'Test your saved account key with Google Gemini?')) return;
+    if (action === 'save' && saved && !window.confirm('Replace your saved key on all devices?')) return;
+    setPending(action);
     setKeyFeedback(null);
-    setIsSavingKey(true);
     try {
-      const res = await saveByokKey('gemini', geminiKeyInput);
-      if (!res.ok) {
-        setKeyFeedback({
-          type: 'error',
-          message: res.error || 'Please enter a valid Gemini API key.',
-        });
+      const key = action === 'import'
+        ? (await defaultByokVault.loadRecord('gemini', user.id))?.apiKey
+        : trimmedInput || undefined;
+      if ((action === 'import' || action === 'save') && !key) {
+        setKeyFeedback({ type: 'error', message: 'Paste your Gemini key to save it.' });
         return;
       }
-      setSavedKeySnapshot(trimmedInput);
-      setKeyFeedback({
-        type: 'info',
-        message:
-          'API key saved. Tap "Test Connection" to verify it with Google Gemini.',
-      });
-    } finally {
-      setIsSavingKey(false);
-    }
-  };
-
-  const handleTestConnection = async () => {
-    if (isTestingKey || isSavingKey || isRemovingKey) return;
-    setKeyFeedback(null);
-    if (!window.confirm('Send your API key through PennyWise to Google Gemini to test the connection?')) return;
-    setIsTestingKey(true);
-    try {
-      const res = await testAndSaveByokKey('gemini', geminiKeyInput);
-      if (!res.ok) {
-        setKeyFeedback({
-          type: 'error',
-          message:
-            res.error || 'Gemini API key verification failed. Check your key.',
-        });
+      const result = await manageGeminiKey(action === 'import' ? 'save' : action, action === 'remove' ? undefined : key);
+      if (!result.ok) {
+        setKeyFeedback({ type: 'error', message: result.error });
         return;
       }
-      setSavedKeySnapshot(trimmedInput);
+      setGeminiKeyInput('');
+      setShowGeminiKey(false);
+      setHasDeviceKey(false);
       setKeyFeedback({
         type: 'success',
-        message:
-          'Connection verified! AI Chat and Receipt OCR will use your Gemini API key.',
+        message: action === 'remove' ? 'Key removed from your account.'
+          : action === 'test' ? 'Connection verified. Your key is ready on all updated devices.'
+          : 'Key saved to your account. Test the connection to verify it.',
       });
     } finally {
-      setIsTestingKey(false);
+      setPending(null);
     }
-  };
-
-  const handleRemoveKey = async () => {
-    if (isRemovingKey || isSavingKey || isTestingKey) return;
-    setKeyFeedback(null);
-    setIsRemovingKey(true);
-    try {
-      await removeByokKey('gemini');
-      setGeminiKeyInput('');
-      setSavedKeySnapshot('');
-      setShowGeminiKey(false);
-      setKeyFeedback({
-        type: 'info',
-        message: 'Gemini API key removed from this session/device.',
-      });
-    } finally {
-      setIsRemovingKey(false);
-    }
-  };
+  }
 
   return (
     <MobileBottomSheet
@@ -299,7 +254,7 @@ export function ProfileSettingsSheet() {
             <span
               className={`px-2.5 py-1 rounded-full text-[10px] font-semibold inline-flex items-center gap-1 shrink-0 ${statusMeta.className}`}
             >
-              {effectiveStatus === 'verified' && (
+              {geminiByokStatus === 'verified' && (
                 <CheckCircle2 className="w-3 h-3" />
               )}
               <span>{statusMeta.label}</span>
@@ -307,7 +262,7 @@ export function ProfileSettingsSheet() {
           </div>
 
           <p className="text-xs text-[#777F77] leading-relaxed">
-            Use your own Google Gemini API key so receipt scanning runs on your personal quota.{' '}
+            Chat and receipt scanning use your personal Google Gemini quota.{' '}
             <a
               href="https://aistudio.google.com/app/apikey"
               target="_blank"
@@ -339,7 +294,9 @@ export function ProfileSettingsSheet() {
                   setGeminiKeyInput(e.target.value);
                   if (keyFeedback) setKeyFeedback(null);
                 }}
-                placeholder="Paste your Gemini API key"
+                disabled={!!pending}
+                maxLength={512}
+                placeholder={saved ? 'Saved securely. Paste to replace' : 'Paste your Gemini API key'}
                 className="w-full h-12 pl-10 pr-11 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] text-xs font-mono text-[#191B19] placeholder:font-sans placeholder:text-[#9BA39B] focus:outline-none focus:border-[#191B19] focus:ring-1 focus:ring-[#191B19] transition-all"
               />
               <button
@@ -357,7 +314,18 @@ export function ProfileSettingsSheet() {
             </div>
           </div>
 
-          {/* Inline Key Action Feedback */}
+          {hasDeviceKey && !saved && !trimmedInput && (
+            <button type="button" disabled={busy} onClick={() => handleKey('import')}
+              className="text-xs text-[#2E7D32] font-semibold underline">
+              {pending === 'import' ? 'Saving...' : 'Save the key on this device to my account'}
+            </button>
+          )}
+          {geminiByokStatus === 'unavailable' && (
+            <button type="button" className="text-xs font-semibold underline" onClick={() => void manageGeminiKey('status')}>
+              Cannot check your saved key. Retry
+            </button>
+          )}
+
           {keyFeedback && (
             <div
               className={`p-3 rounded-2xl text-xs flex items-start gap-2 ${
@@ -381,33 +349,33 @@ export function ProfileSettingsSheet() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={!trimmedInput || isSavingKey || isTestingKey || isRemovingKey}
-              onClick={handleSaveGeminiKey}
+              disabled={!trimmedInput || busy}
+              onClick={() => handleKey('save')}
               className="h-10 px-4 rounded-full bg-[#EBF0E9] hover:bg-[#DFE7DC] text-[#191B19] text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-50"
             >
-              {isSavingKey && <PwSpinner className="w-3.5 h-3.5 text-[#191B19]" />}
-              <span>{isSavingKey ? 'Saving...' : 'Save'}</span>
+              {pending === 'save' && <PwSpinner className="w-3.5 h-3.5 text-[#191B19]" />}
+              <span>{pending === 'save' ? 'Saving...' : saved ? 'Replace key' : 'Save to account'}</span>
             </button>
 
             <button
               type="button"
-              disabled={!trimmedInput || isTestingKey || isSavingKey || isRemovingKey}
-              onClick={handleTestConnection}
+              disabled={(!trimmedInput && !saved) || busy}
+              onClick={() => handleKey('test')}
               className="flex-1 min-w-[132px] h-10 px-4 rounded-full bg-[#191B19] hover:bg-[#252825] text-[#DFFF52] text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-50"
             >
-              {isTestingKey ? (
+              {pending === 'test' ? (
                 <PwSpinner className="w-3.5 h-3.5 text-[#DFFF52]" />
               ) : (
                 <CheckCircle2 className="w-3.5 h-3.5" />
               )}
-              <span>{isTestingKey ? 'Testing...' : 'Test Connection'}</span>
+              <span>{pending === 'test' ? 'Testing...' : trimmedInput ? 'Test & save' : 'Test connection'}</span>
             </button>
 
-            {(savedKeySnapshot || trimmedInput) && (
+            {saved && (
               <button
                 type="button"
-                disabled={isRemovingKey || isSavingKey || isTestingKey}
-                onClick={handleRemoveKey}
+                disabled={busy}
+                onClick={() => handleKey('remove')}
                 aria-label="Remove Gemini API key"
                 className="h-10 px-3.5 rounded-full bg-white border border-[#F5C2C7] text-[#B42318] hover:bg-[#FFEFEF] text-xs font-semibold inline-flex items-center justify-center gap-1 active:scale-95 transition-all disabled:opacity-50"
               >
@@ -417,13 +385,11 @@ export function ProfileSettingsSheet() {
             )}
           </div>
 
-          {/* Explicit Storage Security Notice (Web vs. Android) */}
+
           <div className="p-3 rounded-2xl bg-[#F5F7F3] border border-[#E7EBE5] flex items-start gap-2 text-[11px] text-[#5A625A] leading-snug">
             <ShieldCheck className="w-4 h-4 text-[#2E7D32] shrink-0 mt-0.5" />
             <span>
-              {isNative
-                ? 'Encrypted in Android Keystore on this device and strictly isolated to your account.'
-                : 'Encrypted locally in this browser (AES-GCM) and scoped to your account across reloads — cleared when you sign out.'}
+              Saved keys are encrypted in your PennyWise account and stay available after logout on web and updated Android devices. You can remove the key here at any time.
             </span>
           </div>
         </div>

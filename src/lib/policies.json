@@ -11,7 +11,7 @@
     ],
     [
       "Optional Google Gemini features",
-      "Manual tracking does not require Gemini. Key testing sends your key through our backend to Google. Scanning sends your key and receipt image. Chat sends your key, message, recent chat history and financial details including account names, balances, recent transactions, bills and goals. Google processes requests under its Gemini API terms. Remove sensitive details before sharing. Removing a saved key does not revoke it at Google."
+      "Manual tracking does not require Gemini. When you save a key to your account, PennyWise stores it encrypted in Supabase Vault. The backend can decrypt it to process your requests. Devices signed into your account can use your quota, test, replace or remove the key. Signing out does not remove the account key. It remains until you replace or remove it or delete your account. Older app versions may retain separate device-only copies. Key testing sends your key through our backend to Google. Scanning sends your key and receipt image. Chat sends your key, message, recent chat history and financial details including account names, balances, recent transactions, bills and goals. Google processes requests under its Gemini API terms. Remove sensitive details before sharing. Removing a saved key does not revoke it at Google."
     ],
     [
       "Retention and deletion",

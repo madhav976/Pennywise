@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { resolveGeminiForAccount } from '@/lib/gemini-account-server';
 import { requireAuthUser } from '@/lib/server-auth';
 import {
   buildFinancialContextSummary,
@@ -12,7 +13,6 @@ import {
 import {
   callGeminiChatWithFallback,
   missingGeminiKeyError,
-  resolveRequestGeminiApiKey,
 } from '@/lib/gemini-server';
 import { synchronizeBalances } from '@/lib/money';
 import {
@@ -77,10 +77,7 @@ export async function POST(request: NextRequest) {
 
     const { message, history } = parsed.data;
 
-    // Strict BYOK key resolution (never falls back to shared server env key)
-    const resolvedKey = resolveRequestGeminiApiKey(request.headers, {
-      allowServerFallback: false,
-    });
+    const resolvedKey = await resolveGeminiForAccount(request.headers, auth.user.id);
 
     if (!resolvedKey.apiKey) {
       const missing = missingGeminiKeyError();

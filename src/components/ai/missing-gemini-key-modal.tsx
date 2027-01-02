@@ -193,7 +193,7 @@ export function MissingGeminiKeyModal({
                       Settings → AI &amp; Integrations → Gemini OCR
                     </span>
                   </li>
-                  <li>Paste your key and tap Save or Test Connection.</li>
+                  <li>Paste your key and tap Save to account or Test & save.</li>
                 </ol>
               </div>
 

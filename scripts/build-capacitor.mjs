@@ -22,6 +22,7 @@ const SERVER_FILES_RELATIVE = [
   'src/app/api/accounts/route.ts',
   'src/app/api/accounts/[id]/route.ts',
   'src/app/api/ai/chat/route.ts',
+  'src/app/api/ai/gemini/key/route.ts',
   'src/app/api/ai/gemini/validate/route.ts',
   'src/app/api/auth/delete/route.ts',
   'src/app/api/auth/recovery/route.ts',

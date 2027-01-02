@@ -31,10 +31,6 @@ import {
 import { usePennywise } from '@/context/pennywise-context';
 import { apiFetch } from '@/lib/api-client';
 import {
-  BYOK_GEMINI_HEADER_NAME,
-  evaluateGeminiKeyAvailability,
-} from '@/lib/ai-byok';
-import {
   AI_CHAT_STARTER_PROMPTS,
   type AiChatMessage,
   MAX_USER_MESSAGE_CHARS,
@@ -218,7 +214,8 @@ export function AiChatScreen() {
     goals,
     recurringSchedules,
     geminiByokStatus,
-    loadActiveByokKey,
+    manageGeminiKey,
+    showToast,
     openSettingsSheet,
     aiConversations,
     activeAiConversationId,
@@ -348,13 +345,14 @@ export function AiChatScreen() {
 
       const activeUserId = user?.id || null;
 
-      // Guard before mutating chat state or hitting the network: show Missing Key popup if no Gemini key is configured
-      const userGeminiKey = await loadActiveByokKey('gemini');
-      const keyGuard = evaluateGeminiKeyAvailability({
-        feature: 'chat',
-        apiKey: userGeminiKey,
-      });
-      if (!keyGuard.canProceed || !userGeminiKey) {
+      if (!activeUserId) return;
+      const access = await manageGeminiKey('status');
+      if (userIdRef.current !== activeUserId) return;
+      if (!access.ok) {
+        showToast('error', access.error);
+        return;
+      }
+      if (access.status === 'not_configured') {
         setIsMissingKeyModalOpen(true);
         return;
       }
@@ -391,7 +389,7 @@ export function AiChatScreen() {
       try {
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
-          [BYOK_GEMINI_HEADER_NAME]: userGeminiKey,
+          'X-PennyWise-Account': activeUserId,
         };
 
         const res = await apiFetch('/api/ai/chat', {
@@ -483,7 +481,8 @@ export function AiChatScreen() {
       ensureActiveAiConversationId,
       aiConversations,
       setConversationMessages,
-      loadActiveByokKey,
+      manageGeminiKey,
+      showToast,
     ]
   );
 
@@ -557,6 +556,13 @@ export function AiChatScreen() {
 
   const keyStatusChip = (() => {
     switch (geminiByokStatus) {
+      case 'loading':
+      case 'unavailable':
+        return {
+          label: geminiByokStatus === 'loading' ? 'Checking key...' : 'Key unavailable',
+          dotClass: 'bg-[#D98A3C]',
+          pillClass: 'bg-white border border-[#E7EBE5] text-[#191B19]',
+        };
       case 'verified':
         return {
           label: 'Verified',

@@ -14,11 +14,11 @@ import {
 } from '@/lib/receipt-intelligence';
 import { parseCalendarDate } from '@/lib/recurring-schedule';
 import { roundMoney } from '@/lib/money';
+import { resolveGeminiForAccount } from '@/lib/gemini-account-server';
 import { requireAuthUser } from '@/lib/server-auth';
 import {
   callGeminiVisionWithFallback,
   missingGeminiKeyError,
-  resolveRequestGeminiApiKey,
 } from '@/lib/gemini-server';
 
 const ALLOWED_MIME_TYPES = [
@@ -221,10 +221,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ data: extraction });
     }
 
-    // IMAGE RECEIPT OCR PATH (Strict BYOK: requires user-supplied X-Gemini-Api-Key header; never falls back to server env keys)
-    const resolvedKey = resolveRequestGeminiApiKey(request.headers, {
-      allowServerFallback: false,
-    });
+    const resolvedKey = await resolveGeminiForAccount(request.headers, auth.user.id);
 
     if (!resolvedKey.apiKey || !imageBase64) {
       if (resolvedKey.rejectedEmptyUserHeader) {

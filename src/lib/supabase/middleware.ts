@@ -25,7 +25,7 @@ export function applyAndroidCorsHeaders(
   );
   headers.set(
     'Access-Control-Allow-Headers',
-    'Authorization, Content-Type, Accept, X-Client-Info, X-Gemini-Api-Key'
+    'Authorization, Content-Type, Accept, X-Client-Info, X-Gemini-Api-Key, X-PennyWise-Account'
   );
   headers.set('Access-Control-Max-Age', '86400');
   headers.set('Vary', 'Origin');

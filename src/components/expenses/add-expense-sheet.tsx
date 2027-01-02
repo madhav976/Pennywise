@@ -30,10 +30,6 @@ import {
 } from '@/lib/camera-utils';
 import { formatCurrency, roundMoney } from '@/lib/money';
 import { apiFetch } from '@/lib/api-client';
-import {
-  BYOK_GEMINI_HEADER_NAME,
-  evaluateGeminiKeyAvailability,
-} from '@/lib/ai-byok';
 import { registerModalCloseHandler } from '@/lib/capacitor-runtime';
 import { MissingGeminiKeyModal } from '@/components/ai/missing-gemini-key-modal';
 import { MobileBottomSheet, PwIcon, PwSpinner } from '@/components/ui/pw-icon';
@@ -71,7 +67,7 @@ export function AddExpenseSheet() {
     openAddFlow,
     closeAddFlow,
     openSettingsSheet,
-    loadActiveByokKey,
+    manageGeminiKey,
     addTransaction,
     createAccount,
     isReceiptHashDuplicate,
@@ -407,13 +403,13 @@ export function AddExpenseSheet() {
       return;
     }
 
-    // Check Gemini BYOK key before uploading the receipt image; sample {ocrText} demo presets remain unlocked
-    const userGeminiKey = await loadActiveByokKey('gemini');
-    const keyGuard = evaluateGeminiKeyAvailability({
-      feature: 'receipt_ocr',
-      apiKey: userGeminiKey,
-    });
-    if (!keyGuard.canProceed || !userGeminiKey) {
+    if (!user?.id) return;
+    const access = await manageGeminiKey('status');
+    if (!access.ok) {
+      setScanError(access.error);
+      return;
+    }
+    if (access.status === 'not_configured') {
       setIsMissingKeyModalOpen(true);
       return;
     }
@@ -429,7 +425,7 @@ export function AddExpenseSheet() {
       formData.append('receipt', file);
 
       const requestHeaders: Record<string, string> = {
-        [BYOK_GEMINI_HEADER_NAME]: userGeminiKey,
+        'X-PennyWise-Account': user.id,
       };
 
       const res = await apiFetch('/api/receipts/scan', {

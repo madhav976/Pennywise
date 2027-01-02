@@ -28,9 +28,9 @@ Track everyday purchases, check upcoming bills and see how much you’ve put asi
 
 ## Your data and AI
 
-PennyWise syncs financial records with Supabase. The app keeps a local copy for offline viewing. Signing out clears the local profile, ledger, conversations and saved Gemini key on that device.
+PennyWise syncs financial records with Supabase. The app keeps a local copy for offline viewing. Signing out clears local financial data, chat history and old device-only credentials. Gemini keys saved to your account remain available after signing in on web and Android v1.0.5 or later.
 
-**Gemini is optional.** Requests pass through the PennyWise backend with your own key. Scanning sends a receipt image. Chat sends your message, recent chat history and financial context, including balances and recent transactions. Check the data before sharing it.
+**Gemini is optional.** In Settings, choose Save to account to store your key encrypted in Supabase Vault. PennyWise checks your session and uses the key on the server. Other devices get the connection status only. You can replace or remove it in Settings. Old device-only keys require an explicit save. Scanning sends a receipt image. Chat sends your message, recent chat history and financial context, including balances and recent transactions. Check the data before sharing it.
 
 [Privacy policy](src/app/privacy/page.tsx) · [Policy text](src/lib/policies.json) · [Delete your profile](https://pennywise-indol.vercel.app/delete-account) · [Report a security issue](SECURITY.md)
 

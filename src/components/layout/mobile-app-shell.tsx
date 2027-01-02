@@ -136,7 +136,7 @@ export function MobileAppShell() {
         <AddExpenseSheet />
 
         {/* Shared Profile, Preferences & AI Integrations Settings Sheet */}
-        <ProfileSettingsSheet />
+        <ProfileSettingsSheet key={user.id} />
       </div>
     </div>
   );

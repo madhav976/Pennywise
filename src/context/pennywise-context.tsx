@@ -75,15 +75,11 @@ import {
   type AuthTransitionMode,
 } from '@/components/auth/auth-transition-overlay';
 import {
-  AiByokStatus,
-  AiProviderId,
   clearAllInMemoryByokKeys,
   defaultByokVault,
-  getByokRecordStatus,
   revokeWebByokSessionOnSignOut,
-  sanitizeByokApiKeyInput,
-  testGeminiApiKeyConnection,
 } from '@/lib/ai-byok';
+import { requestGeminiKey, type AccountKeyStatus, type KeyAction, type KeyResult } from '@/lib/gemini-account';
 import { type AiChatMessage } from '@/lib/ai-chat';
 import {
   type AiConversation,
@@ -176,18 +172,8 @@ interface PennywiseContextValue {
   ) => void;
   closeAddFlow: () => void;
 
-  // Extensible AI BYOK (Gemini OCR first; ready for additional providers)
-  geminiByokStatus: AiByokStatus;
-  loadActiveByokKey: (provider?: AiProviderId) => Promise<string | null>;
-  saveByokKey: (
-    provider: AiProviderId,
-    apiKey: string
-  ) => Promise<{ ok: boolean; error?: string; status?: AiByokStatus }>;
-  testAndSaveByokKey: (
-    provider: AiProviderId,
-    apiKey?: string
-  ) => Promise<{ ok: boolean; error?: string; status?: AiByokStatus }>;
-  removeByokKey: (provider: AiProviderId) => Promise<void>;
+  geminiByokStatus: AccountKeyStatus;
+  manageGeminiKey: (action: KeyAction, key?: string) => Promise<KeyResult>;
 
   // AI Financial Advisor Chat (unlimited user-scoped saved conversations, isolated per userId)
   aiConversations: AiConversation[];
@@ -458,8 +444,9 @@ function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [calendarFocusDate, setCalendarFocusDate] = useState<string | null>(null);
-  const [geminiByokStatus, setGeminiByokStatus] =
-    useState<AiByokStatus>('not_configured');
+  const keyRequest = useRef(0);
+  const [keyState, setKeyState] = useState<{owner: string; status: AccountKeyStatus} | null>(null);
+  const geminiByokStatus: AccountKeyStatus = keyState && keyState.owner === user?.id ? keyState.status : 'loading';
   const [aiConversations, setAiConversations] = useState<AiConversation[]>([]);
   const [activeAiConversationId, setActiveAiConversationId] = useState<
     string | null
@@ -611,7 +598,7 @@ function AppProvider({ children }: { children: React.ReactNode }) {
     prevByokUserIdRef.current = activeUserId;
 
     if (!activeUserId) {
-      setGeminiByokStatus('not_configured');
+      setKeyState(null);
       setAiConversations([]);
       setActiveAiConversationId(null);
       return;
@@ -620,18 +607,6 @@ function AppProvider({ children }: { children: React.ReactNode }) {
     const loadedChats = loadUserAiConversations(activeUserId);
     setAiConversations(loadedChats.conversations);
     setActiveAiConversationId(loadedChats.activeConversationId);
-
-    let cancelled = false;
-    void (async () => {
-      const record = await defaultByokVault.loadRecord('gemini', activeUserId);
-      if (!cancelled) {
-        setGeminiByokStatus(getByokRecordStatus(record));
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
   }, [user?.id]);
 
   const activeAiConversation = useMemo(
@@ -751,118 +726,39 @@ function AppProvider({ children }: { children: React.ReactNode }) {
     [user?.id, aiConversations, activeAiConversationId]
   );
 
-  const loadActiveByokKey = useCallback(
-    async (provider: AiProviderId = 'gemini'): Promise<string | null> => {
-      if (!user?.id) return null;
-      const record = await defaultByokVault.loadRecord(provider, user.id);
-      if (provider === 'gemini') {
-        setGeminiByokStatus(getByokRecordStatus(record));
-      }
-      return record?.apiKey || null;
-    },
-    [user?.id]
-  );
+  const manageGeminiKey = useCallback(async (action: KeyAction, key?: string): Promise<KeyResult> => {
+    const owner = user?.id;
+    const sessionChanged = { ok: false as const, error: 'Sign in again to access your key.' };
+    if (!owner || isSigningOutRef.current) return sessionChanged;
+    const epoch = authEpochRef.current;
+    const request = ++keyRequest.current;
+    const result = await requestGeminiKey(owner, action, key);
+    if (authEpochRef.current !== epoch || prevByokUserIdRef.current !== owner) return sessionChanged;
+    if (result.ok && action !== 'status') {
+      // Clear only this device's old, local-only copy after a successful account write.
+      await defaultByokVault.removeKey('gemini', owner);
+    }
+    if (request === keyRequest.current) {
+      if (result.ok) setKeyState({ owner, status: result.status });
+      else if (action === 'status') setKeyState({ owner, status: 'unavailable' });
+    }
+    return result;
+  }, [user?.id]);
 
-  const saveByokKey = useCallback(
-    async (
-      provider: AiProviderId,
-      apiKey: string
-    ): Promise<{ ok: boolean; error?: string; status?: AiByokStatus }> => {
-      if (!user?.id) {
-        return { ok: false, error: 'Please sign in before saving an API key.' };
-      }
-      const clean = sanitizeByokApiKeyInput(apiKey);
-      if (!clean) {
-        return { ok: false, error: 'Please enter a valid Gemini API key.' };
-      }
-      try {
-        const record = await defaultByokVault.saveKey({
-          provider,
-          userId: user.id,
-          apiKey: clean,
-        });
-        const status = getByokRecordStatus(record);
-        if (provider === 'gemini') {
-          setGeminiByokStatus(status);
-        }
-        return { ok: true, status };
-      } catch (err: any) {
-        return {
-          ok: false,
-          error: err?.message || 'Failed to save API key securely.',
-        };
-      }
-    },
-    [user?.id]
-  );
-
-  const testAndSaveByokKey = useCallback(
-    async (
-      provider: AiProviderId,
-      apiKey?: string
-    ): Promise<{ ok: boolean; error?: string; status?: AiByokStatus }> => {
-      if (!user?.id) {
-        return { ok: false, error: 'Please sign in first.' };
-      }
-      const candidateKey =
-        apiKey !== undefined
-          ? sanitizeByokApiKeyInput(apiKey)
-          : await loadActiveByokKey(provider);
-
-      if (!candidateKey) {
-        return {
-          ok: false,
-          error: 'Please enter a Gemini API key before testing.',
-        };
-      }
-
-      const check = await testGeminiApiKeyConnection(candidateKey);
-      if (!check.valid) {
-        // If user edited & tested an unverified key, keep saved status unverified if already stored
-        const existing = defaultByokVault.getCachedRecordSync(provider, user.id);
-        if (existing && existing.apiKey === candidateKey && existing.verified) {
-          const downgraded = await defaultByokVault.markVerified(
-            provider,
-            user.id,
-            false
-          );
-          if (provider === 'gemini') {
-            setGeminiByokStatus(getByokRecordStatus(downgraded));
-          }
-        }
-        return {
-          ok: false,
-          error: check.error || 'Invalid Gemini API key.',
-        };
-      }
-
-      const saved = await defaultByokVault.saveKey({
-        provider,
-        userId: user.id,
-        apiKey: candidateKey,
-        verified: true,
-      });
-      const nextStatus = getByokRecordStatus(saved);
-      if (provider === 'gemini') {
-        setGeminiByokStatus(nextStatus);
-      }
-      showToast('success', 'Gemini API key verified');
-      return { ok: true, status: nextStatus };
-    },
-    [user?.id, loadActiveByokKey, showToast]
-  );
-
-  const removeByokKey = useCallback(
-    async (provider: AiProviderId): Promise<void> => {
-      if (!user?.id) return;
-      await defaultByokVault.removeKey(provider, user.id);
-      if (provider === 'gemini') {
-        setGeminiByokStatus('not_configured');
-      }
-      showToast('info', 'Gemini API key removed');
-    },
-    [user?.id, showToast]
-  );
+  useEffect(() => {
+    if (!user?.id) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void manageGeminiKey('status');
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      ++keyRequest.current;
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, [user?.id, manageGeminiKey]);
 
   const openAddFlow = useCallback(
     (
@@ -1171,7 +1067,7 @@ function AppProvider({ children }: { children: React.ReactNode }) {
         setAiConversations([]);
         setActiveAiConversationId(null);
         setIsSettingsOpen(false);
-        setGeminiByokStatus('not_configured');
+        setKeyState(null);
         setIsAddExpenseSheetOpen(false);
         setActiveAddMode(null);
         setInitialTransactionType('expense');
@@ -3040,10 +2936,7 @@ function AppProvider({ children }: { children: React.ReactNode }) {
       openAddFlow,
       closeAddFlow,
       geminiByokStatus,
-      loadActiveByokKey,
-      saveByokKey,
-      testAndSaveByokKey,
-      removeByokKey,
+      manageGeminiKey,
       aiConversations,
       activeAiConversationId,
       activeAiConversation,
@@ -3116,10 +3009,7 @@ function AppProvider({ children }: { children: React.ReactNode }) {
       openAddFlow,
       closeAddFlow,
       geminiByokStatus,
-      loadActiveByokKey,
-      saveByokKey,
-      testAndSaveByokKey,
-      removeByokKey,
+      manageGeminiKey,
       aiConversations,
       activeAiConversationId,
       activeAiConversation,
