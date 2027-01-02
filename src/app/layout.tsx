@@ -1,17 +1,10 @@
 import type { Metadata, Viewport } from 'next';
-import { Plus_Jakarta_Sans } from 'next/font/google';
+import '@fontsource-variable/plus-jakarta-sans/index.css';
 import './globals.css';
 import '@/components/site/site.css';
 import '@/components/desktop/desktop.css';
 import { BrowserFrame } from '@/components/desktop/viewport';
 import { PennywiseProvider } from '@/context/pennywise-context';
-
-const plusJakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-plus-jakarta',
-  display: 'swap',
-});
 
 export const metadata: Metadata = {
   title: 'Pennywise — AI Personal Expense Tracker',
@@ -34,7 +27,7 @@ export default function RootLayout({
 }) {
   const native = process.env.CAPACITOR_BUILD === 'true';
   return (
-    <html lang="en" data-pw-web={native ? undefined : 'true'} className={plusJakarta.variable}>
+    <html lang="en" data-pw-web={native ? undefined : 'true'}>
       <body className="font-sans antialiased selection:bg-[#DFFF52] selection:text-[#191B19]">
         <PennywiseProvider nativeBuild={native}>
           {native ? children : <BrowserFrame>{children}</BrowserFrame>}

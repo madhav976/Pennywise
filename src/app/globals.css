@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 :root {
+  --font-plus-jakarta: 'Plus Jakarta Sans Variable';
   --pw-bg: #F5F7F3;
   --pw-surface: #EBF0E9;
   --pw-card: #FFFFFF;
